@@ -1,48 +1,18 @@
 param([Parameter(Mandatory=$true)][string]$Project)
 $ErrorActionPreference = 'Stop'
-# The verified upstream OFL release is downloaded on the build PC, never at runtime.
-$uri = 'https://github.com/notofonts/arabic/releases/download/NotoSansArabic-v2.012/NotoSansArabic-v2.012.zip'
-$sha = '65bceb5106ca17e8e0b4660bacec4d362afd56e0251e71fedf83f76dfe9f4abe'
-$cache = Join-Path $Project '.dart_tool\hr-font-source'
-New-Item -ItemType Directory -Path $cache -Force | Out-Null
-$zip = Join-Path $cache 'NotoSansArabic-v2.012.zip'
-if (-not (Test-Path -LiteralPath $zip) -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) {
-    Write-Host 'Downloading Noto Sans Arabic v2.012 from the official release...'
-    Invoke-WebRequest -Uri $uri -OutFile $zip -UseBasicParsing -TimeoutSec 300
+$source = Join-Path $PSScriptRoot 'assets\fonts'
+$target = Join-Path $Project 'assets\fonts'
+$expected = @{
+  'ElMessiri-Regular.ttf' = '0C2600C072AE6CC679A3A018AE14FD438489EFEBA4722CD2D71094997F31BB2C'
+  'ElMessiri-Medium.ttf' = '1B09569E98A2CCB70466E8AE998518BA52D36DBA0BAE382BF8078526E4B75A79'
+  'ElMessiri-SemiBold.ttf' = 'BC4EF48D29B10E929FD95A5E279D5B39B54E235FFA31F24F33FE69D68784C11F'
+  'ElMessiri-Bold.ttf' = 'AD3AE6BBB8B50D85D9923B7636ECA8133C454AD8F8B7E8EBE350865EAD425621'
 }
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) { throw 'Arabic font archive checksum mismatch. Build stopped.' }
-$dir = Join-Path $Project 'assets\fonts'
-New-Item -ItemType Directory -Path $dir -Force | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-try {
-    foreach ($weight in @('Regular','Medium','SemiBold','Bold')) {
-        $name = "NotoSansArabic-$weight.ttf"
-        $entry = @($archive.Entries | Where-Object { $_.FullName -eq "NotoSansArabic/hinted/ttf/$name" })
-        if ($entry.Count -ne 1) { throw "Missing upstream font: $name" }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], (Join-Path $dir $name), $true)
-    }
-    $license = $archive.GetEntry('OFL.txt')
-    if ($null -eq $license) { throw 'Upstream font license is missing.' }
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($license,(Join-Path $dir 'NotoSansArabic-OFL.txt'),$true)
-} finally { $archive.Dispose() }
-# Generated Web pubspec only: the root/Windows pubspec stays unchanged.
-$pub = Join-Path $Project 'pubspec.yaml'
-$yaml = Get-Content -LiteralPath $pub -Raw
-if ($yaml -notmatch '(?m)^    - assets/logo\.png\s*$' -or $yaml -match '(?m)^  fonts:') { throw 'Unexpected Web pubspec layout.' }
-$yaml = $yaml.TrimEnd() + "`r`n" + @'
-    - assets/fonts/NotoSansArabic-OFL.txt
-  fonts:
-    - family: NotoSansArabic
-      fonts:
-        - asset: assets/fonts/NotoSansArabic-Regular.ttf
-          weight: 400
-        - asset: assets/fonts/NotoSansArabic-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/NotoSansArabic-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/NotoSansArabic-Bold.ttf
-          weight: 700
-'@ + "`r`n"
-[System.IO.File]::WriteAllText($pub,$yaml,(New-Object System.Text.UTF8Encoding($false)))
-Write-Host 'Arabic fonts prepared for Web only; archive SHA256 verified.' -ForegroundColor Green
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+foreach ($name in $expected.Keys) {
+  $file = Join-Path $source $name
+  if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected[$name]) { throw "Font checksum mismatch: $name" }
+  Copy-Item -LiteralPath $file -Destination (Join-Path $target $name) -Force
+}
+Copy-Item -LiteralPath (Join-Path $source 'OFL.txt') -Destination (Join-Path $target 'OFL.txt') -Force
+Write-Host 'Bundled El Messiri fonts verified and copied locally.'

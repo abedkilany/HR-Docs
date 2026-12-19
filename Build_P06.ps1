@@ -10,10 +10,10 @@ Copy-Item (Join-Path $root 'pubspec.yaml') $project -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $project 'assets'),(Join-Path $project 'test') | Out-Null
 Copy-Item (Join-Path $root 'lib\*.dart') (Join-Path $project 'lib') -Force
 Copy-Item (Join-Path $root 'assets\logo.png') (Join-Path $project 'assets') -Force
+& (Join-Path $root 'Prepare_Web_Fonts.ps1') -Project $project
 Remove-Item (Join-Path $project 'test\widget_test.dart') -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root 'test\*.dart') (Join-Path $project 'test') -Force
 if ($Platform -eq 'web') {
-  & (Join-Path $root 'Prepare_Web_Fonts.ps1') -Project $project
   Copy-Item (Join-Path $root 'web_template\*') (Join-Path $project 'web') -Force
   Copy-Item (Join-Path $root 'web_icons\favicon.png') (Join-Path $project 'web') -Force
   Copy-Item (Join-Path $root 'web_icons\Icon-*.png') (Join-Path $project 'web\icons') -Force
