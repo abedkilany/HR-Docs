@@ -17,3 +17,46 @@ Status as of 19 December 2026: **P07 remains open on DEV**. The latest local sou
 4. Keep Production unchanged until the owner separately authorizes a cutover.
 
 The current deployment target and workflow are described in `wrangler.dev.json` and `migration/P07_Resume_Dev.ps1`. No credential, private data export, or attachment is needed to inspect this source repository.
+
+## Owner census verification (migration continuation)
+
+The existing family classification is retained, not replaced by individual
+catalog job assignments. The activation gate now also reconciles **all 24
+source-kind/label groups and all 474 active source records** against the
+approved aggregate census, including records that will remain historical.
+Unknown source groups or changed counts stop activation. The 41 Excel
+exceptions remain archived; no row-level match is inferred. `other` is a
+family only.
+
+On the original Windows workstation:
+
+1. Bring the reviewed source changes into the existing checkpoint without
+   overwriting the private restore points or generated web assets.
+2. Run `migration/P07_Resume_Dev.ps1` without switches first. It verifies the
+   pinned backup hashes, the owner census and projected eligibility locally,
+   then performs the existing remote read-only preflight and DEV dry run.
+3. If these checks succeed, use `-Deploy -OpenApproval` to publish to DEV and
+   open the owner approval page. The owner must confirm the correct Drive
+   account, folder and storage quota. Never approve Production here.
+4. After the runner reports completion, export a fresh DEV SQL snapshot to a
+   private local path. Verify it offline with Node.js 24:
+
+   ```powershell
+   node migration/p07_owner_mapping_check.mjs "<local DEV SQL export>" --completed
+   ```
+
+   Expect `P07_COMPLETION_VERIFY_PASS`: 464 eligible, 10 historical, all
+   354 upload attempts resolved, and exact operational rows and verified
+   attachment links reconciled. The check also verifies database integrity
+   and foreign keys. It prints aggregate results only, never applicant rows.
+   Compare the resulting blocked-file count with the owner-approved
+   exception policy before closing P07. No real upload is performed by
+   these checks.
+
+Activation continues to use the existing isolated P07 DEV tables; this does
+not create entries in `hr_jobs` or merge into the standard `hr_applications`
+table. Production cutover and any later individual job mapping are separate.
+
+Targeted synthetic tests (Node 24):
+`node --test cloudflare/p07_activation.test.mjs migration/p07_activation_integration.test.mjs`.
+These tests do not use the private backup, access Drive, or deploy DEV.

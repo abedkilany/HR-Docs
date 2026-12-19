@@ -1,5 +1,6 @@
 // Activates only status-compatible legacy cases in an isolated P07 DEV model.
 import {classifyJobLabel} from './historical.mjs';
+import {verifyOwnerMapping} from './p07_owner_mapping.mjs';
 
 export const ACTIVATION_PLAN_SHA256='1d162f93e05dbe3e134cdc9ab3c244010080c44da823ab0d796e9a3f1dcd0975';
 const statuses=new Set(['new','review','hold','interview','approved','rejected']);
@@ -17,6 +18,7 @@ export function prepareP07Applications(records){
   if(typeof r.full_name!=='string'||r.full_name.trim().length<1||r.full_name.trim().length>160||typeof r.phone!=='string'||r.phone.length<3||r.phone.length>40||typeof r.email!=='string'||r.email.length>254){historicalByReason.invalid_required_contact++;continue;}
   applications.push({id:r.id,source_key:r.source_key,source_label:'legacy:'+type,family_key:family.key,original_job:r.original_job,original_status_json:r.original_state_json,status,full_name:r.full_name,phone:r.phone,email:r.email,activation_plan_sha256:ACTIVATION_PLAN_SHA256});
  }
+ verifyOwnerMapping(records,classifyJobLabel);
  const historical=Object.values(historicalByReason).reduce((a,b)=>a+b,0);
  if(applications.length!==464||historical!==10||historicalByReason.unsupported_status!==5||historicalByReason.invalid_required_contact!==5||new Set(applications.map(x=>x.family_key)).size!==12)fail('P07_ACTIVATION_RECONCILIATION');
  return {applications,historical,historicalByReason};
