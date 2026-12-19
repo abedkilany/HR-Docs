@@ -3,6 +3,10 @@ const BUILD = 'P05-03';
 const ORIGIN = 'https://ali-baba-hr-v050-dev.alibabasupermarket13.workers.dev';
 const REDIRECT = ORIGIN + '/oauth/storage/callback';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const P07_SOURCE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+const P07_RUN_PLAN_SHA256 = '1d162f93e05dbe3e134cdc9ab3c244010080c44da823ab0d796e9a3f1dcd0975';
+const P07_ACTIVATION_PLAN_SHA256 = '5052672757c5cc425ac60096dd55a97f6c94a6c045d54e8515e881c3b389a8df';
+const P07_SCOPE_AUDIT_ID = 'p07-drive-source-scope-v1';
 const TOKEN = 'https://oauth2.googleapis.com/token';
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -196,12 +200,15 @@ export async function beginP07StorageReconnect(req,env,{authenticate=staffSessio
  if(!p07MutationOriginAllowed(req,u.pathname))return json({status:'FAIL',error:'INVALID_ORIGIN'},403);
  const actor=await authenticate(req,env);if(!actor)return json({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);if(actor.role!=='owner')return json({status:'FAIL',error:'FORBIDDEN'},403);
  if(!configured(env))return json({status:'FAIL',error:'STORAGE_NOT_CONFIGURED'},503);
- const run=await env.DB.prepare('SELECT state,folder_id FROM p07_drive_run WHERE id=1').first();
- const approval=await env.DB.prepare("SELECT id FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();
- if(!run||run.state!=='awaiting_owner'||run.folder_id||approval)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409);
+ const run=await env.DB.prepare('SELECT state,folder_id,error_code,plan_sha256 FROM p07_drive_run WHERE id=1').first();
+ const approvalRow=await env.DB.prepare("SELECT detail_json FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();
+ let approval=null;try{approval=approvalRow?JSON.parse(approvalRow.detail_json):null}catch{}
+ const initial=!!run&&run.state==='awaiting_owner'&&!run.folder_id&&!approvalRow;
+ const scopeUpgrade=run?.state==='blocked'&&run.error_code==='SOURCE_ACCESS_SCOPE_REQUIRED'&&run.plan_sha256===P07_RUN_PLAN_SHA256&&!!run.folder_id&&approval?.plan===P07_ACTIVATION_PLAN_SHA256&&approval.folder===run.folder_id&&/^[A-Za-z0-9_-]{1,256}$/.test(approval.account||'');
+ if(!initial&&!scopeUpgrade)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409);
  const state=random(),verifier=random();
  await env.DB.batch([env.DB.prepare('DELETE FROM p01_oauth_state WHERE expires < ?').bind(Date.now()),env.DB.prepare('INSERT INTO p01_oauth_state (state,verifier,expires) VALUES (?,?,?)').bind(state,verifier,Date.now()+600000)]);
- const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'code',scope:SCOPE,access_type:'offline',prompt:'select_account consent',state,code_challenge:b64(await hash(verifier)),code_challenge_method:'S256'});
+ const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'code',scope:[SCOPE,P07_SOURCE_READ_SCOPE].join(' '),access_type:'offline',prompt:'select_account consent',state,code_challenge:b64(await hash(verifier)),code_challenge_method:'S256'});
  const target='https://accounts.google.com/o/oauth2/v2/auth?'+params,safeTarget=target.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
  const headers=new Headers({...BASE,'Content-Type':'text/html; charset=utf-8'});
  headers.append('Set-Cookie','__Host-p01state='+state+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600');
@@ -634,9 +641,12 @@ export default {async scheduled(controller,env){await archiveDue(env);await port
   if(!/^[A-Za-z0-9_-]{43}$/.test(state)||!await equals(state,cookie))return json({status:'FAIL',error:'INVALID_OAUTH_STATE'},403,{'Set-Cookie':clearCookie});
   const row=await env.DB.prepare('DELETE FROM p01_oauth_state WHERE state=? AND expires>=? RETURNING verifier').bind(state,Date.now()).first();if(!row)return json({status:'FAIL',error:'EXPIRED_OR_USED_STATE'},403,{'Set-Cookie':clearCookie});
   const code=u.searchParams.get('code');if(!code||u.searchParams.has('error'))return json({status:'FAIL',error:'GOOGLE_CONSENT_NOT_COMPLETED'},400,{'Set-Cookie':clearCookie});
-  if(returnState===state){const run=await env.DB.prepare('SELECT state,folder_id FROM p07_drive_run WHERE id=1').first(),approval=await env.DB.prepare("SELECT id FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();if(!run||run.state!=='awaiting_owner'||run.folder_id||approval)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409,{'Set-Cookie':clearCookie});}
-  const t=await googleToken(env,{grant_type:'authorization_code',code,redirect_uri:REDIRECT,code_verifier:row.verifier});if(!t.refresh_token||!(t.scope||'').split(/\s+/).includes(SCOPE))throw new SafeError('REFRESH_TOKEN_OR_SCOPE_MISSING');
-  const cipher=await seal(t.refresh_token,env);await env.DB.prepare('INSERT INTO p01_storage(id,refresh_cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET refresh_cipher=excluded.refresh_cipher').bind(cipher).run();
+  let scopeUpgrade=null;
+  if(returnState===state){const run=await env.DB.prepare('SELECT state,folder_id,error_code,plan_sha256 FROM p07_drive_run WHERE id=1').first(),approvalRow=await env.DB.prepare("SELECT detail_json FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();let approval=null;try{approval=approvalRow?JSON.parse(approvalRow.detail_json):null}catch{}const initial=run?.state==='awaiting_owner'&&!run.folder_id&&!approvalRow;const upgrade=run?.state==='blocked'&&run.error_code==='SOURCE_ACCESS_SCOPE_REQUIRED'&&run.plan_sha256===P07_RUN_PLAN_SHA256&&!!run.folder_id&&approval?.plan===P07_ACTIVATION_PLAN_SHA256&&approval.folder===run.folder_id&&/^[A-Za-z0-9_-]{1,256}$/.test(approval.account||'');if(!initial&&!upgrade)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409,{'Set-Cookie':clearCookie});if(upgrade)scopeUpgrade=approval;}
+  const t=await googleToken(env,{grant_type:'authorization_code',code,redirect_uri:REDIRECT,code_verifier:row.verifier}),requiredScopes=returnState===state?[SCOPE,P07_SOURCE_READ_SCOPE]:[SCOPE],grantedScopes=new Set((t.scope||'').split(/\s+/));if(!t.refresh_token||requiredScopes.some(scope=>!grantedScopes.has(scope)))throw new SafeError('REFRESH_TOKEN_OR_SCOPE_MISSING');
+  const cipher=await seal(t.refresh_token,env);
+  if(scopeUpgrade){const aboutResponse=await drive(t.access_token,DRIVE+'/about?fields=user(permissionId)',{redirect:'manual'}),about=await aboutResponse.json();if(about.user?.permissionId!==scopeUpgrade.account)throw new SafeError('DRIVE_ACCOUNT_MISMATCH',403);const actor=await staffSession(req,env);if(!actor||actor.role!=='owner')throw new SafeError('P07_SCOPE_ACTOR_REQUIRED',403);const currentRun=await env.DB.prepare('SELECT state,folder_id,error_code,plan_sha256 FROM p07_drive_run WHERE id=1').first(),currentApproval=await env.DB.prepare("SELECT detail_json FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();let currentDetail=null;try{currentDetail=currentApproval?JSON.parse(currentApproval.detail_json):null}catch{}if(currentRun?.state!=='blocked'||currentRun.error_code!=='SOURCE_ACCESS_SCOPE_REQUIRED'||currentRun.plan_sha256!==P07_RUN_PLAN_SHA256||currentRun.folder_id!==scopeUpgrade.folder||currentDetail?.account!==scopeUpgrade.account||currentDetail?.plan!==P07_ACTIVATION_PLAN_SHA256)throw new SafeError('P07_SCOPE_UPGRADE_STALE',409);const now=Date.now(),detail=JSON.stringify({account:scopeUpgrade.account,plan:P07_ACTIVATION_PLAN_SHA256,scopes:requiredScopes,mode:'source_read_only'}),saved=await env.DB.batch([env.DB.prepare('INSERT INTO p01_storage(id,refresh_cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET refresh_cipher=excluded.refresh_cipher').bind(cipher),env.DB.prepare("INSERT INTO hr_audit_events(id,actor_user_id,action,entity_type,entity_id,occurred_at_ms,request_id,detail_json) VALUES(?,?,'p07.drive_source_scope','drive_account',?,?,?,?) ON CONFLICT(id) DO UPDATE SET actor_user_id=excluded.actor_user_id,entity_id=excluded.entity_id,occurred_at_ms=excluded.occurred_at_ms,request_id=excluded.request_id,detail_json=excluded.detail_json").bind(P07_SCOPE_AUDIT_ID,actor.user_id,scopeUpgrade.account,now,P07_SCOPE_AUDIT_ID,detail)]);if(saved.some(x=>x.meta?.changes!==1))throw new SafeError('P07_SCOPE_AUDIT_SAVE_FAILED',503);}
+  else await env.DB.prepare('INSERT INTO p01_storage(id,refresh_cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET refresh_cipher=excluded.refresh_cipher').bind(cipher).run();
   if(returnState===state){const headers=new Headers({...BASE,Location:'/staff/p07/drive?storage=reauthorized'});headers.append('Set-Cookie',clearCookie);headers.append('Set-Cookie',clearReturnCookie);return new Response(null,{status:303,headers});}
   return json({status:'PASS',storage:'AUTHORIZED',refresh_token:'SAVED_ENCRYPTED',next:'Return to /p01 and select Test storage' },200,{'Set-Cookie':clearCookie});
  }

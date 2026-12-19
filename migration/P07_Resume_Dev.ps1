@@ -88,7 +88,7 @@ function Invoke-P07Wrangler {
 
 Push-Location $repo
 try {
-    $sql = "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_drive_plan') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_drive_run') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_activation_state') AND (SELECT COUNT(*) FROM p07_drive_plan)=356 AND (SELECT plan_sha256 FROM p07_drive_run WHERE id=1)='$expectedPlanSha256' AND (SELECT state FROM p07_drive_run WHERE id=1) IN ('awaiting_owner','running','complete') AND (SELECT plan_sha256 FROM p07_activation_state WHERE id=1)='$expectedPlanSha256' AND (SELECT state FROM p07_activation_state WHERE id=1) IN ('awaiting_upload','complete') THEN 'P07_D1_SCHEMA_READY' ELSE 'P07_D1_SCHEMA_BLOCKED' END AS status;"
+    $sql = "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_drive_plan') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_drive_run') AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p07_activation_state') AND (SELECT COUNT(*) FROM p07_drive_plan)=356 AND (SELECT plan_sha256 FROM p07_drive_run WHERE id=1)='$expectedPlanSha256' AND (((SELECT state FROM p07_drive_run WHERE id=1) IN ('awaiting_owner','running','complete')) OR ((SELECT state FROM p07_drive_run WHERE id=1)='blocked' AND (SELECT error_code FROM p07_drive_run WHERE id=1)='SOURCE_ACCESS_SCOPE_REQUIRED' AND (SELECT folder_id FROM p07_drive_run WHERE id=1) IS NOT NULL)) AND (SELECT plan_sha256 FROM p07_activation_state WHERE id=1)='$expectedPlanSha256' AND (SELECT state FROM p07_activation_state WHERE id=1) IN ('awaiting_upload','complete') THEN 'P07_D1_SCHEMA_READY' ELSE 'P07_D1_SCHEMA_BLOCKED' END AS status;"
     $probe = Invoke-P07Wrangler -Arguments @('d1', 'execute', $expectedDatabase, '--remote', '--command', $sql, '--config', $configPath)
     if ($probe -notmatch 'P07_D1_SCHEMA_READY') {
         throw 'DEV D1 P07 preflight did not report P07_D1_SCHEMA_READY.'
@@ -110,6 +110,7 @@ try {
             @{ Path = '/staff/p07/drive/account-confirm'; Status = 405 },
             @{ Path = '/staff/p07/drive/prepare'; Status = 405 },
             @{ Path = '/staff/p07/drive/run'; Status = 405 }
+            @{ Path = '/staff/p07/drive/resume'; Status = 405 }
         )
         foreach ($check in $checks) {
             $status = 0
