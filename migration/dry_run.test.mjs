@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {plan,replay} from './dry_run.mjs';
+const p={id:'journal-1',source:'form',sourceRef:'Form Responses 1!2',date:'2024-01-01',en:'Synthetic applicant',ar:'',phone:'01010101',email:'synthetic@example.invalid',sourceDepartment:'Department',state:'approved'};
+const x={id:'excel-1',source:'excel',en:'Synthetic extra',phone:'02020202',state:'hired'};
+const m={id:'manual-1',source:'manual',en:'Synthetic deleted',deletedAt:'2024-01-01'};
+const event=(e,v,parent='',part=0,total=1,payload=JSON.stringify(v))=>[e,v.id,parent,part,total,payload,'2024-01-01T00:00:00Z','1'];
+const row=['2024-01-01 10:30','Department','Synthetic applicant','01010101','synthetic@example.invalid','','','','','','https://drive.google.com/open?id=testfile'];
+function snap(){const legacy=Array(19).fill('');legacy[2]='Synthetic applicant';legacy[3]='01010101';legacy[15]='REVIEW | مراجعة';legacy[16]='Synthetic reason';const added=Array(19).fill('');added[15]='ADDED';added[17]='excel-1';return {version:1,headers:[['Timestamp','Department','Name','Phone','Email','Residence','DOB','Marital','Nationality','Employment','CV Link']],formRows:[row.slice()],dateSerialRows:[[45292.5]],databaseRows:[row.slice()],databaseKeyRows:[['derived-1']],journalRows:[event('e1',p),event('e2',x),event('e3',m)],legacyRows:[legacy,added],files:[{id:'testfile',size:'1000',mime_type:'application/pdf',can_download:true}]}}
+const run=s=>plan(s,structuredClone(s));
+test('exact overlay, extra, tombstone, review and metadata eligibility',()=>{const r=run(snap());assert.equal(r.activeProvisional,2);assert.equal(r.verifiedFormOverlays,1);assert.equal(r.tombstones,1);assert.equal(r.excelReview,1);assert.equal(r.reviewTypes.one_name_phone,1);assert.equal(r.exceptionCounts.state_mapping,1);assert.equal(r.files.metadataEligible,1);assert.equal(r.files.contentVerified,0);assert.match(r.gate,/BLOCKED/)});
+test('deterministic same snapshot',()=>{const s=snap();assert.deepEqual(run(s),run(s))});
+test('drift rejected',()=>{const s=snap(),t=structuredClone(s);t.formRows[0][2]='changed';assert.throws(()=>plan(s,t),/SOURCE_CHANGED/)});
+test('all columns required to match',()=>{const s=snap();s.databaseRows[0][10]='changed';assert.throws(()=>run(s),/FORM_DATABASE_MATCH/)});
+test('conflicting sourceRef identity fails',()=>{const s=snap();s.journalRows[0]=event('e1',{...p,phone:'09999999'});assert.throws(()=>run(s),/FORM_JOURNAL_LINK_UNVERIFIED/)});
+test('date mismatch fails',()=>{const s=snap();s.dateSerialRows[0][0]++;assert.throws(()=>run(s),/FORM_JOURNAL_LINK_UNVERIFIED/)});
+test('missing and unsupported files classified without dropping application',()=>{let s=snap();s.files=[];assert.equal(run(s).files.missing,1);s=snap();s.files[0].mime_type='application/msword';assert.equal(run(s).files.unsupported,1);assert.equal(run(s).files.metadataEligible,0);assert.equal(run(s).activeProvisional,2)});
+test('unknown size or inaccessible files not eligible',()=>{let s=snap();delete s.files[0].size;s.files[0].can_download=false;const r=run(s);assert.equal(r.files.unknownSize,1);assert.equal(r.files.downloadDenied,1);assert.equal(r.files.metadataEligible,0)});
+test('ordered replay independent of physical row order',()=>{const a=event('a',p),b=event('b',{...p,state:'review'},'a');assert.equal(replay([b,a]).chains[0].latest.state,'review')});
+test('fork, duplicate part and invalid parent fail',()=>{const a=event('a',p);assert.throws(()=>replay([a,event('b',p,'a'),event('c',p,'a')]),/PARENT_OR_FORK/);assert.throws(()=>replay([a,a]),/PART_CONFLICT/);assert.throws(()=>replay([a,event('b',p,'missing')]),/PARENT_OR_FORK/)});
+test('multipart assembly including Unicode',()=>{const v={...p,ar:'اسم تجريبي'},body=JSON.stringify(v),n=42;const a=event('a',v,'',0,2,body.slice(0,n)),b=event('a',v,'',1,2,body.slice(n));assert.equal(replay([b,a]).chains[0].latest.ar,v.ar);assert.throws(()=>replay([a]),/PART_MISSING/)});
+test('deleted applicant cannot silently return',()=>{const a=event('a',{...p,deletedAt:'yes'});assert.throws(()=>replay([a,event('b',p,'a')]),/RESTORE_REQUIRES_REVIEW/)});
+test('form tombstone suppresses original row',()=>{const s=snap();s.journalRows[0]=event('e1',{...p,deletedAt:'yes'});assert.equal(run(s).activeProvisional,1);assert.equal(run(s).tombstones,2)});
+test('unresolved Excel provenance stops',()=>{const s=snap();s.legacyRows[1][17]='unknown';assert.throws(()=>run(s),/EXCEL_PROVENANCE/)});
+test('duplicate database IDs and same raw identity fail',()=>{const s=snap();s.databaseRows.push(row.slice());s.databaseKeyRows.push(['derived-1']);assert.throws(()=>run(s),/DATABASE_ID_DUPLICATE/);s.databaseKeyRows[1]=['derived-2'];assert.throws(()=>run(s),/FORM_DATABASE_MATCH_AMBIGUOUS/)});

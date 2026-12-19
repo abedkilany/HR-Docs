@@ -1,0 +1,11 @@
+// Rehearse the additive activation schema on a local SQLite restore.
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const fail=x=>{throw Error(x)};
+const tables=db=>db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND (name GLOB 'hr_*' OR name GLOB 'p01_*') ORDER BY name").all().map(x=>x.name);
+const hash=(db,n)=>{const h=createHash('sha256');for(const r of db.prepare(`SELECT * FROM "${n}" ORDER BY 1`).iterate())h.update(JSON.stringify(r));return h.digest('hex')};
+export function check(baseSql,ddlSql){const db=new DatabaseSync(':memory:');try{db.exec('PRAGMA foreign_keys=OFF');db.exec(readFileSync(baseSql,'utf8').replace(/^\uFEFF/,''));db.exec('PRAGMA foreign_keys=ON');if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok')fail('BASE_RESTORE_FAILED');const names=tables(db),before=new Map(names.map(n=>[n,hash(db,n)]));db.exec(readFileSync(ddlSql,'utf8'));if(db.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)fail('ADDITIVE_SCHEMA_INTEGRITY');if(JSON.stringify(names)!==JSON.stringify(tables(db))||names.some(n=>before.get(n)!==hash(db,n)))fail('OPERATIONAL_BASELINE_CHANGED');const state=db.prepare('SELECT state,plan_sha256 FROM p07_activation_state WHERE id=1').get(),apps=db.prepare('SELECT COUNT(*) n FROM p07_operational_applications').get().n,files=db.prepare('SELECT COUNT(*) n FROM p07_operational_attachments').get().n;if(state.state!=='awaiting_upload'||state.plan_sha256!=='1d162f93e05dbe3e134cdc9ab3c244010080c44da823ab0d796e9a3f1dcd0975'||apps!==0||files!==0)fail('ACTIVATION_GATE_CHANGED');return {status:'P07_ACTIVATION_SCHEMA_PASS',operationalTablesPreserved:names.length,newP07Tables:3,newOperationalRows:apps,newAttachmentRows:files,foreignKeys:'PASS'};}finally{db.close()}}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){try{const [,,base,ddl]=process.argv;if(!base||!ddl)fail('USAGE');console.log(JSON.stringify(check(base,ddl),null,2));}catch(e){console.error('P07_ACTIVATION_SCHEMA_STOP: '+(/^[A-Z0-9_]+$/.test(e.message)?e.message:'SCHEMA_CHECK_FAILED'));process.exitCode=2;}}

@@ -1,0 +1,120 @@
+TAP version 13
+# Subtest: redirect old experimental workspace to Flutter, not legacy
+ok 1 - redirect old experimental workspace to Flutter, not legacy
+  ---
+  duration_ms: 26.241257
+  type: 'test'
+  ...
+# Subtest: missing asset binding fails closed
+ok 2 - missing asset binding fails closed
+  ---
+  duration_ms: 1.297243
+  type: 'test'
+  ...
+# Subtest: same-origin asset receives strict local resource policy, no cookies or query
+ok 3 - same-origin asset receives strict local resource policy, no cookies or query
+  ---
+  duration_ms: 2.67038
+  type: 'test'
+  ...
+# Subtest: asset write rejected, no asset redirects
+ok 4 - asset write rejected, no asset redirects
+  ---
+  duration_ms: 0.858156
+  type: 'test'
+  ...
+# Subtest: actual P05 API authentication remains closed with no cookie
+ok 5 - actual P05 API authentication remains closed with no cookie
+  ---
+  duration_ms: 4.137888
+  type: 'test'
+  ...
+# Subtest: cross-origin requests rejected by actual P05 backend
+ok 6 - cross-origin requests rejected by actual P05 backend
+  ---
+  duration_ms: 1.032266
+  type: 'test'
+  ...
+# Subtest: staff callback success redirects but preserves existing cookies; failures untouched
+ok 7 - staff callback success redirects but preserves existing cookies; failures untouched
+  ---
+  duration_ms: 2.239695
+  type: 'test'
+  ...
+# Subtest: scheduled handler forwarded without rewriting business logic
+ok 8 - scheduled handler forwarded without rewriting business logic
+  ---
+  duration_ms: 0.203104
+  type: 'test'
+  ...
+# Subtest: new write API denies GET, cross-origin and unauthenticated POST
+ok 9 - new write API denies GET, cross-origin and unauthenticated POST
+  ---
+  duration_ms: 1.997752
+  type: 'test'
+  ...
+# Subtest: write transport preserves exact form body and session and maps committed redirect
+ok 10 - write transport preserves exact form body and session and maps committed redirect
+  ---
+  duration_ms: 1.791503
+  type: 'test'
+  ...
+# Subtest: conflicts, denied and unknown outcomes never become success
+ok 11 - conflicts, denied and unknown outcomes never become success
+  ---
+  duration_ms: 2.983339
+  type: 'test'
+  ...
+# (node:1007) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: native start requires explicit same-origin POST and validated loopback parameters
+ok 12 - native start requires explicit same-origin POST and validated loopback parameters
+  ---
+  duration_ms: 30.941377
+  type: 'test'
+  ...
+# Subtest: sealed handoff rotates actual SQLite session once; old token and replay denied
+ok 13 - sealed handoff rotates actual SQLite session once; old token and replay denied
+  ---
+  duration_ms: 23.881303
+  type: 'test'
+  ...
+# Subtest: disabled account, revoked session, and expired session cannot exchange
+ok 14 - disabled account, revoked session, and expired session cannot exchange
+  ---
+  duration_ms: 13.596386
+  type: 'test'
+  ...
+# Subtest: native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+ok 15 - native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+  ---
+  duration_ms: 2.465673
+  type: 'test'
+  ...
+# Subtest: actual anonymous attachment metadata and content are rejected without DB access
+ok 16 - actual anonymous attachment metadata and content are rejected without DB access
+  ---
+  duration_ms: 1.233077
+  type: 'test'
+  ...
+# Subtest: portal attachment cannot be read under an unrelated application; staff route retains scope
+ok 17 - portal attachment cannot be read under an unrelated application; staff route retains scope
+  ---
+  duration_ms: 1.093238
+  type: 'test'
+  ...
+# Subtest: metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+ok 18 - metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+  ---
+  duration_ms: 1.510552
+  type: 'test'
+  ...
+1..18
+# tests 18
+# suites 0
+# pass 18
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 159.947584

@@ -1,0 +1,6 @@
+// Private rehearsal only. No actual migration or remote writes. Never upload private output to chat.
+import {readFileSync} from 'node:fs';
+import {attachmentPlan} from './attachment_plan.mjs';
+import {rehearseAttachments} from './attachment_engine.mjs';
+import {googleReadOnly} from './attachment_google_readonly.mjs';
+try{const [mode,first,second,out,flag,...rest]=process.argv.slice(2);if(!first||!second||rest.length||!['plan','rehearse'].includes(mode)||(mode==='plan'&&(out||flag))||(mode==='rehearse'&&(!out||(flag!==undefined&&flag!=='--resume'))))throw Error('INVALID_USAGE');const read=p=>JSON.parse(readFileSync(p,'utf8').replace(/^\uFEFF/,''));const plan=attachmentPlan(read(first),read(second));if(mode==='plan')console.log(JSON.stringify({summary:plan.summary,liveGate:plan.liveGate},null,2));else{if(process.env.HR_MIGRATION_ATTACHMENT_REHEARSAL!=='APPROVED_PRIVATE_READ')throw Error('EXPLICIT_PRIVATE_READ_REQUIRED');console.log(JSON.stringify(await rehearseAttachments(plan,{output:out,resume:flag==='--resume',adapter:googleReadOnly(process.env.HR_MIGRATION_READONLY_TOKEN)}),null,2));}}catch(e){console.error('ATTACHMENT_STOP:',/^[A-Z0-9_]+$/.test(e.message)?e.message:'LOCAL_IO_OR_READ_FAILED');process.exitCode=1;}

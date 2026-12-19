@@ -1,0 +1,19 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+
+const red=Color(0xffe91e2b), ink=Color(0xff20252e), background=Color(0xfff5f6f8), muted=Color(0xff687180), line=Color(0xffe8ebef);
+// Keep Web typography bilingual regardless of the selected interface locale.
+// Native Windows keeps its existing font selection and component styles.
+const String? _webFontFamily=kIsWeb?'NotoSansArabic':null;
+const List<String>? _webFontFallback=kIsWeb?['Roboto']:null;
+const fieldBorder=OutlineInputBorder(borderRadius:BorderRadius.all(Radius.circular(8)),borderSide:BorderSide(color:Color(0xffdce1e7)));
+Color statusColor(String k)=>switch(k){
+ "new"=>const Color(0xff3262a3), "review"=>const Color(0xff936b0f), "interview"||"training"=>const Color(0xff754bb1), "approved"||"hired"||"finished"=>const Color(0xff18724b), "rejected"=>const Color(0xffb32735), "done"=>const Color(0xff345eaa), _=>const Color(0xff616c7a)};
+
+ThemeData aliBabaTheme(bool ar) => ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:red,primary:red,surface:Colors.white),scaffoldBackgroundColor:background,fontFamily:kIsWeb?_webFontFamily:(ar?'Tahoma':'Segoe UI'),fontFamilyFallback:_webFontFallback,
+ textTheme:const TextTheme(bodyMedium:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:14,color:ink),bodySmall:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:12,color:muted),titleLarge:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:17,fontWeight:FontWeight.w700,color:ink),titleMedium:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:15,fontWeight:FontWeight.w600,color:ink)),
+ inputDecorationTheme:const InputDecorationTheme(border:fieldBorder,enabledBorder:fieldBorder,focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.all(Radius.circular(8)),borderSide:BorderSide(color:red,width:1.5)),isDense:true,filled:true,fillColor:Colors.white,contentPadding:EdgeInsets.symmetric(horizontal:12,vertical:12),labelStyle:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,color:muted,fontSize:12),hintStyle:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,color:muted,fontSize:13)),
+ filledButtonTheme:FilledButtonThemeData(style:FilledButton.styleFrom(backgroundColor:red,foregroundColor:Colors.white,minimumSize:const Size(0,40),padding:const EdgeInsets.symmetric(horizontal:17,vertical:11),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8)),textStyle:const TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontWeight:FontWeight.w600,fontSize:14))),
+ outlinedButtonTheme:OutlinedButtonThemeData(style:OutlinedButton.styleFrom(backgroundColor:Colors.white,foregroundColor:ink,side:const BorderSide(color:Color(0xffdce1e7)),minimumSize:const Size(0,38),padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8)),textStyle:const TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontWeight:FontWeight.w600,fontSize:13))),
+ dividerTheme:const DividerThemeData(color:line,thickness:1),cardTheme:CardThemeData(color:Colors.white,surfaceTintColor:Colors.transparent,elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13),side:const BorderSide(color:line))),
+ dataTableTheme:const DataTableThemeData(headingRowColor:WidgetStatePropertyAll(Color(0xfffafbfc)),headingTextStyle:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:12,color:muted,fontWeight:FontWeight.w600),dataTextStyle:TextStyle(fontFamily:_webFontFamily,fontFamilyFallback:_webFontFallback,fontSize:13,color:ink),dividerThickness:1,dataRowMinHeight:57,dataRowMaxHeight:65,horizontalMargin:17,columnSpacing:24));

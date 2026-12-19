@@ -1,0 +1,216 @@
+TAP version 13
+# Subtest: redirect old experimental workspace to Flutter, not legacy
+ok 1 - redirect old experimental workspace to Flutter, not legacy
+  ---
+  duration_ms: 45.077721
+  type: 'test'
+  ...
+# Subtest: missing asset binding fails closed
+ok 2 - missing asset binding fails closed
+  ---
+  duration_ms: 1.634597
+  type: 'test'
+  ...
+# Subtest: same-origin asset receives strict local resource policy, no cookies or query
+ok 3 - same-origin asset receives strict local resource policy, no cookies or query
+  ---
+  duration_ms: 3.365125
+  type: 'test'
+  ...
+# Subtest: asset write rejected, no asset redirects
+ok 4 - asset write rejected, no asset redirects
+  ---
+  duration_ms: 1.000412
+  type: 'test'
+  ...
+# Subtest: actual P05 API authentication remains closed with no cookie
+ok 5 - actual P05 API authentication remains closed with no cookie
+  ---
+  duration_ms: 6.946854
+  type: 'test'
+  ...
+# Subtest: cross-origin requests rejected by actual P05 backend
+ok 6 - cross-origin requests rejected by actual P05 backend
+  ---
+  duration_ms: 3.772887
+  type: 'test'
+  ...
+# Subtest: staff callback success redirects but preserves existing cookies; failures untouched
+ok 7 - staff callback success redirects but preserves existing cookies; failures untouched
+  ---
+  duration_ms: 4.67746
+  type: 'test'
+  ...
+# Subtest: scheduled handler forwarded without rewriting business logic
+ok 8 - scheduled handler forwarded without rewriting business logic
+  ---
+  duration_ms: 0.472895
+  type: 'test'
+  ...
+# Subtest: new write API denies GET, cross-origin and unauthenticated POST
+ok 9 - new write API denies GET, cross-origin and unauthenticated POST
+  ---
+  duration_ms: 4.469029
+  type: 'test'
+  ...
+# Subtest: write transport preserves exact form body and session and maps committed redirect
+ok 10 - write transport preserves exact form body and session and maps committed redirect
+  ---
+  duration_ms: 7.824056
+  type: 'test'
+  ...
+# Subtest: conflicts, denied and unknown outcomes never become success
+ok 11 - conflicts, denied and unknown outcomes never become success
+  ---
+  duration_ms: 11.866667
+  type: 'test'
+  ...
+# Subtest: all admin reads deny anonymous requests
+ok 12 - all admin reads deny anonymous requests
+  ---
+  duration_ms: 55.059614
+  type: 'test'
+  ...
+# Subtest: all admin writes deny anonymous requests with valid origin
+ok 13 - all admin writes deny anonymous requests with valid origin
+  ---
+  duration_ms: 17.927064
+  type: 'test'
+  ...
+# Subtest: HR cannot access owner accounts, form builder, catalog or account mutation
+ok 14 - HR cannot access owner accounts, form builder, catalog or account mutation
+  ---
+  duration_ms: 25.638239
+  type: 'test'
+  ...
+# Subtest: admin denies cross-origin writes, path traversal, unsupported query and duplicate fields
+ok 15 - admin denies cross-origin writes, path traversal, unsupported query and duplicate fields
+  ---
+  duration_ms: 1.889004
+  type: 'test'
+  ...
+# Subtest: native admin API bridges exactly the expected session and origin
+ok 16 - native admin API bridges exactly the expected session and origin
+  ---
+  duration_ms: 11.537601
+  type: 'test'
+  ...
+# Subtest: HTML, stale revision and unrelated redirect never become successful admin response
+ok 17 - HTML, stale revision and unrelated redirect never become successful admin response
+  ---
+  duration_ms: 3.328116
+  type: 'test'
+  ...
+# Subtest: accounts JSON uses existing authenticated read and omits Google subject
+ok 18 - accounts JSON uses existing authenticated read and omits Google subject
+  ---
+  duration_ms: 7.545975
+  type: 'test'
+  ...
+# Subtest: actual backend rejects anonymous creation, upload, and removal
+ok 19 - actual backend rejects anonymous creation, upload, and removal
+  ---
+  duration_ms: 52.746246
+  type: 'test'
+  ...
+# Subtest: mutation endpoints reject GET and wrong origin before dispatch
+ok 20 - mutation endpoints reject GET and wrong origin before dispatch
+  ---
+  duration_ms: 2.315402
+  type: 'test'
+  ...
+# Subtest: manual creation forces application kind and keeps stable key; unexpected fields denied
+ok 21 - manual creation forces application kind and keeps stable key; unexpected fields denied
+  ---
+  duration_ms: 5.075444
+  type: 'test'
+  ...
+# Subtest: manual create bounded request and duplicate keys rejected
+ok 22 - manual create bounded request and duplicate keys rejected
+  ---
+  duration_ms: 2.582
+  type: 'test'
+  ...
+# Subtest: upload and replacement forward intact multipart and exact application scope
+ok 23 - upload and replacement forward intact multipart and exact application scope
+  ---
+  duration_ms: 12.397789
+  type: 'test'
+  ...
+# Subtest: removal retains explicit confirmation and never calls Drive directly
+ok 24 - removal retains explicit confirmation and never calls Drive directly
+  ---
+  duration_ms: 1.765102
+  type: 'test'
+  ...
+# Subtest: wrong redirect, HTML success, conflict and server failures never become PASS
+ok 25 - wrong redirect, HTML success, conflict and server failures never become PASS
+  ---
+  duration_ms: 5.372299
+  type: 'test'
+  ...
+# Subtest: invalid scope and query ambiguity are denied
+ok 26 - invalid scope and query ambiguity are denied
+  ---
+  duration_ms: 4.039627
+  type: 'test'
+  ...
+# Subtest: native transport allows only the exact new POST routes, still blocks direct staff writes
+ok 27 - native transport allows only the exact new POST routes, still blocks direct staff writes
+  ---
+  duration_ms: 5.446558
+  type: 'test'
+  ...
+# (node:926) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: native start requires explicit same-origin POST and validated loopback parameters
+ok 28 - native start requires explicit same-origin POST and validated loopback parameters
+  ---
+  duration_ms: 31.289299
+  type: 'test'
+  ...
+# Subtest: sealed handoff rotates actual SQLite session once; old token and replay denied
+ok 29 - sealed handoff rotates actual SQLite session once; old token and replay denied
+  ---
+  duration_ms: 21.323247
+  type: 'test'
+  ...
+# Subtest: disabled account, revoked session, and expired session cannot exchange
+ok 30 - disabled account, revoked session, and expired session cannot exchange
+  ---
+  duration_ms: 19.159679
+  type: 'test'
+  ...
+# Subtest: native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+ok 31 - native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+  ---
+  duration_ms: 3.581921
+  type: 'test'
+  ...
+# Subtest: actual anonymous attachment metadata and content are rejected without DB access
+ok 32 - actual anonymous attachment metadata and content are rejected without DB access
+  ---
+  duration_ms: 1.783165
+  type: 'test'
+  ...
+# Subtest: portal attachment cannot be read under an unrelated application; staff route retains scope
+ok 33 - portal attachment cannot be read under an unrelated application; staff route retains scope
+  ---
+  duration_ms: 1.533449
+  type: 'test'
+  ...
+# Subtest: metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+ok 34 - metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+  ---
+  duration_ms: 2.337452
+  type: 'test'
+  ...
+1..34
+# tests 34
+# suites 0
+# pass 34
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 410.853561

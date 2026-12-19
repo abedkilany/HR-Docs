@@ -1,0 +1,174 @@
+TAP version 13
+# Subtest: redirect old experimental workspace to Flutter, not legacy
+ok 1 - redirect old experimental workspace to Flutter, not legacy
+  ---
+  duration_ms: 36.800523
+  type: 'test'
+  ...
+# Subtest: missing asset binding fails closed
+ok 2 - missing asset binding fails closed
+  ---
+  duration_ms: 1.649086
+  type: 'test'
+  ...
+# Subtest: same-origin asset receives strict local resource policy, no cookies or query
+ok 3 - same-origin asset receives strict local resource policy, no cookies or query
+  ---
+  duration_ms: 2.563173
+  type: 'test'
+  ...
+# Subtest: asset write rejected, no asset redirects
+ok 4 - asset write rejected, no asset redirects
+  ---
+  duration_ms: 0.931674
+  type: 'test'
+  ...
+# Subtest: actual P05 API authentication remains closed with no cookie
+ok 5 - actual P05 API authentication remains closed with no cookie
+  ---
+  duration_ms: 4.683705
+  type: 'test'
+  ...
+# Subtest: cross-origin requests rejected by actual P05 backend
+ok 6 - cross-origin requests rejected by actual P05 backend
+  ---
+  duration_ms: 1.397119
+  type: 'test'
+  ...
+# Subtest: staff callback success redirects but preserves existing cookies; failures untouched
+ok 7 - staff callback success redirects but preserves existing cookies; failures untouched
+  ---
+  duration_ms: 6.414718
+  type: 'test'
+  ...
+# Subtest: scheduled handler forwarded without rewriting business logic
+ok 8 - scheduled handler forwarded without rewriting business logic
+  ---
+  duration_ms: 0.417114
+  type: 'test'
+  ...
+# Subtest: new write API denies GET, cross-origin and unauthenticated POST
+ok 9 - new write API denies GET, cross-origin and unauthenticated POST
+  ---
+  duration_ms: 4.577646
+  type: 'test'
+  ...
+# Subtest: write transport preserves exact form body and session and maps committed redirect
+ok 10 - write transport preserves exact form body and session and maps committed redirect
+  ---
+  duration_ms: 2.159089
+  type: 'test'
+  ...
+# Subtest: conflicts, denied and unknown outcomes never become success
+ok 11 - conflicts, denied and unknown outcomes never become success
+  ---
+  duration_ms: 4.575402
+  type: 'test'
+  ...
+# Subtest: actual backend rejects anonymous creation, upload, and removal
+ok 12 - actual backend rejects anonymous creation, upload, and removal
+  ---
+  duration_ms: 63.369278
+  type: 'test'
+  ...
+# Subtest: mutation endpoints reject GET and wrong origin before dispatch
+ok 13 - mutation endpoints reject GET and wrong origin before dispatch
+  ---
+  duration_ms: 2.637875
+  type: 'test'
+  ...
+# Subtest: manual creation forces application kind and keeps stable key; unexpected fields denied
+ok 14 - manual creation forces application kind and keeps stable key; unexpected fields denied
+  ---
+  duration_ms: 5.413746
+  type: 'test'
+  ...
+# Subtest: manual create bounded request and duplicate keys rejected
+ok 15 - manual create bounded request and duplicate keys rejected
+  ---
+  duration_ms: 2.558136
+  type: 'test'
+  ...
+# Subtest: upload and replacement forward intact multipart and exact application scope
+ok 16 - upload and replacement forward intact multipart and exact application scope
+  ---
+  duration_ms: 10.249317
+  type: 'test'
+  ...
+# Subtest: removal retains explicit confirmation and never calls Drive directly
+ok 17 - removal retains explicit confirmation and never calls Drive directly
+  ---
+  duration_ms: 1.269058
+  type: 'test'
+  ...
+# Subtest: wrong redirect, HTML success, conflict and server failures never become PASS
+ok 18 - wrong redirect, HTML success, conflict and server failures never become PASS
+  ---
+  duration_ms: 4.231858
+  type: 'test'
+  ...
+# Subtest: invalid scope and query ambiguity are denied
+ok 19 - invalid scope and query ambiguity are denied
+  ---
+  duration_ms: 3.141848
+  type: 'test'
+  ...
+# Subtest: native transport allows only the exact new POST routes, still blocks direct staff writes
+ok 20 - native transport allows only the exact new POST routes, still blocks direct staff writes
+  ---
+  duration_ms: 3.882376
+  type: 'test'
+  ...
+# (node:1684) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: native start requires explicit same-origin POST and validated loopback parameters
+ok 21 - native start requires explicit same-origin POST and validated loopback parameters
+  ---
+  duration_ms: 50.043407
+  type: 'test'
+  ...
+# Subtest: sealed handoff rotates actual SQLite session once; old token and replay denied
+ok 22 - sealed handoff rotates actual SQLite session once; old token and replay denied
+  ---
+  duration_ms: 33.79693
+  type: 'test'
+  ...
+# Subtest: disabled account, revoked session, and expired session cannot exchange
+ok 23 - disabled account, revoked session, and expired session cannot exchange
+  ---
+  duration_ms: 24.472477
+  type: 'test'
+  ...
+# Subtest: native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+ok 24 - native bearer is isolated to allowlisted methods and never accepts ambient cookies or browser origin
+  ---
+  duration_ms: 3.893443
+  type: 'test'
+  ...
+# Subtest: actual anonymous attachment metadata and content are rejected without DB access
+ok 25 - actual anonymous attachment metadata and content are rejected without DB access
+  ---
+  duration_ms: 2.03954
+  type: 'test'
+  ...
+# Subtest: portal attachment cannot be read under an unrelated application; staff route retains scope
+ok 26 - portal attachment cannot be read under an unrelated application; staff route retains scope
+  ---
+  duration_ms: 1.333204
+  type: 'test'
+  ...
+# Subtest: metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+ok 27 - metadata contains opaque ids only, excludes Drive ids and retired/pending rows by SQL
+  ---
+  duration_ms: 1.449157
+  type: 'test'
+  ...
+1..27
+# tests 27
+# suites 0
+# pass 27
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 220.832524

@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: redirect old experimental workspace to Flutter, not legacy
+ok 1 - redirect old experimental workspace to Flutter, not legacy
+  ---
+  duration_ms: 24.302466
+  type: 'test'
+  ...
+# Subtest: missing asset binding fails closed
+ok 2 - missing asset binding fails closed
+  ---
+  duration_ms: 1.14117
+  type: 'test'
+  ...
+# Subtest: same-origin asset receives strict local resource policy, no cookies or query
+ok 3 - same-origin asset receives strict local resource policy, no cookies or query
+  ---
+  duration_ms: 2.024492
+  type: 'test'
+  ...
+# Subtest: asset write rejected, no asset redirects
+ok 4 - asset write rejected, no asset redirects
+  ---
+  duration_ms: 0.57004
+  type: 'test'
+  ...
+# Subtest: actual P05 API authentication remains closed with no cookie
+ok 5 - actual P05 API authentication remains closed with no cookie
+  ---
+  duration_ms: 3.187585
+  type: 'test'
+  ...
+# Subtest: cross-origin requests rejected by actual P05 backend
+ok 6 - cross-origin requests rejected by actual P05 backend
+  ---
+  duration_ms: 0.47809
+  type: 'test'
+  ...
+# Subtest: staff callback success redirects but preserves existing cookies; failures untouched
+ok 7 - staff callback success redirects but preserves existing cookies; failures untouched
+  ---
+  duration_ms: 1.628474
+  type: 'test'
+  ...
+# Subtest: scheduled handler forwarded without rewriting business logic
+ok 8 - scheduled handler forwarded without rewriting business logic
+  ---
+  duration_ms: 0.31855
+  type: 'test'
+  ...
+# Subtest: new write API denies GET, cross-origin and unauthenticated POST
+ok 9 - new write API denies GET, cross-origin and unauthenticated POST
+  ---
+  duration_ms: 1.972273
+  type: 'test'
+  ...
+# Subtest: write transport preserves exact form body and session and maps committed redirect
+ok 10 - write transport preserves exact form body and session and maps committed redirect
+  ---
+  duration_ms: 1.487031
+  type: 'test'
+  ...
+# Subtest: conflicts, denied and unknown outcomes never become success
+ok 11 - conflicts, denied and unknown outcomes never become success
+  ---
+  duration_ms: 2.059595
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 124.808062

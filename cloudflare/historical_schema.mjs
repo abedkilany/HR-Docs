@@ -1,0 +1,11 @@
+// P07_11E additive review schema v1; no auto-init and no live writer.
+// Deliberately outside hr_* so existing migration/target contract stays pinned.
+export const version=1;
+export const schema=[
+ `CREATE TABLE p07_runtime_records (id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64), unit_key TEXT NOT NULL UNIQUE REFERENCES p07_remote_units(unit_key) ON DELETE RESTRICT, source_key TEXT NOT NULL UNIQUE REFERENCES p07_remote_records(source_key) ON DELETE RESTRICT, payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64), disposition TEXT NOT NULL CHECK(disposition IN ('activation_proposed','historical_only','preserve_tombstone')), original_status_json TEXT NOT NULL CHECK(json_valid(original_status_json)), source_label TEXT NOT NULL CHECK(source_label GLOB 'legacy:*'), proposed_status TEXT CHECK(proposed_status IN ('new','review','hold','interview','approved','rejected')), created_at_ms INTEGER, updated_at_ms INTEGER, CHECK((created_at_ms IS NULL AND updated_at_ms IS NULL) OR (created_at_ms IS NOT NULL AND updated_at_ms IS NOT NULL AND created_at_ms>0 AND updated_at_ms>=created_at_ms)), CHECK((disposition='activation_proposed')=(proposed_status IS NOT NULL)))`,
+ `CREATE INDEX p07_runtime_records_order ON p07_runtime_records(disposition,created_at_ms,id)`,
+ `CREATE TABLE p07_runtime_links (file_key TEXT PRIMARY KEY NOT NULL, record_id TEXT NOT NULL REFERENCES p07_runtime_records(id) ON DELETE RESTRICT, occurrence_sha256 TEXT NOT NULL CHECK(length(occurrence_sha256)=64), state TEXT NOT NULL CHECK(state='PENDING_VERIFIED_COPY_AND_RUNTIME_LINK'))`,
+ `CREATE INDEX p07_runtime_links_record ON p07_runtime_links(record_id)`,
+ `CREATE TABLE p07_runtime_release (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=1), schema_sha256 TEXT NOT NULL CHECK(length(schema_sha256)=64), remote_plan_sha256 TEXT NOT NULL CHECK(length(remote_plan_sha256)=64), activation_plan_sha256 TEXT NOT NULL CHECK(length(activation_plan_sha256)=64), record_count INTEGER NOT NULL CHECK(record_count>=0), link_count INTEGER NOT NULL CHECK(link_count>=0), mode TEXT NOT NULL CHECK(mode='REVIEW_ONLY'))`
+];
+export async function schemaDigest(){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(schema))))].map(x=>x.toString(16).padStart(2,'0')).join('');}

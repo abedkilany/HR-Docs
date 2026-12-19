@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateTriageDecisions} from './p07_triage_decisions.mjs';
+const model={version:1,mode:'PRIVATE_P07_TRIAGE_NO_WRITES',sourceSha256:'a',manifestSha256:'b',catalogSha256:'c',jobs:[{family:'warehouse'},{family:'other'}],excel:[{reviewId:'row1'}],blocked:[{key:'file1',recovery:'PDF_EXPORT_POSSIBLE_PENDING_ACCESS_CONTENT_AND_HASH'},{key:'script1',recovery:'JSON_EXPORT_ARCHIVE_ONLY'}]};
+const valid={version:1,sourceSha256:'a',manifestSha256:'b',catalogSha256:'c',jobFamilies:{warehouse:{action:'approve_alias',jobId:null}},excel:{row1:'historical_only'},blocked:{file1:'archive_only'}};
+test('review note validation is bound to the source and never authorizes activation',()=>{const r=validateTriageDecisions(model,valid);assert.equal(r.status,'REVIEW_NOT_ACTIVATION');assert.equal(r.operationalWrites,0);assert.equal(r.excelHistorical,1)});
+test('unknown, stale, invented job and unsafe other-category decisions fail',()=>{assert.throws(()=>validateTriageDecisions(model,{...valid,sourceSha256:'changed'}),/STALE/);assert.throws(()=>validateTriageDecisions(model,{...valid,excel:{missing:'historical_only'}}),/UNKNOWN/);assert.throws(()=>validateTriageDecisions(model,{...valid,jobFamilies:{warehouse:{action:'approve_alias',jobId:'invented'}}}),/UNSAFE_JOB/);assert.throws(()=>validateTriageDecisions(model,{...valid,jobFamilies:{other:{action:'approve_alias',jobId:null}}}),/UNSAFE_JOB/)});
+test('script files cannot be approved for derived PDF export',()=>{assert.throws(()=>validateTriageDecisions(model,{...valid,blocked:{script1:'review_export'}}),/UNSAFE_FILE/);assert.equal(validateTriageDecisions(model,{...valid,blocked:{file1:'review_export'}}).filesExportReview,1)});

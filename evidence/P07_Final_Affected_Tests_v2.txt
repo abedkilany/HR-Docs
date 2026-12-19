@@ -1,0 +1,17 @@
+✔ FK-on atomic rebuild preserves every baseline table and linked attachment cycle (26.6993ms)
+✔ unknown dependencies blocked without changes (8.2759ms)
+✔ wrong migration digest blocks before rebuild (6.9488ms)
+✔ injected failure after dropping parent rolls back all tables (13.2216ms)
+✔ known quarantine and historical review schema compatible (38.8557ms)
+✔ replay after success fails closed, no repeated rebuild (39.9444ms)
+✔ existing P01 storage and backup tables preserved without reading credentials (42.9003ms)
+✔ single account upload resumes without duplicates and detects changed remote bytes (331.585ms)
+✔ Google resumable request uses a pinned session and exact file bytes (57.5844ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 538.6382

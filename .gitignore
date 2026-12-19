@@ -1,0 +1,56 @@
+# Local credentials and machine settings
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*credentials*.json
+*secret*.json
+*.pem
+*.p12
+*.pfx
+*.key
+
+# Private HR records, exports, attachments, and backups
+**/*PRIVATE*
+**/*Private*
+**/*private*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
+*.bak
+*.backup
+*.zip
+*.7z
+*.rar
+DEV_*.sql
+*_dump.sql
+*_export.sql
+P07_Local_Recovery_*/
+P07_Backup_*/
+Drive Files/
+Ali_Baba_HR_P07_Evidence_Patch/
+P07_*_README*.txt
+P07_*_Report*.txt
+
+# Generated Flutter, Wrangler, and deployment output
+generated_p06_*/
+staged_assets/
+staged_assets_before_*/
+.wrangler/
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+coverage/
+.native-build/
+_recovery/
+*.iml
+.idea/
+*.log
+*.pyc
+__pycache__/
+.DS_Store

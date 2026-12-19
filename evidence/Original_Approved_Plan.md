@@ -1,0 +1,109 @@
+# Ali Baba HR — Conversation Handover
+**Date:** 2026-12-14 (Beirut)
+**Current checkpoint:** V0.5.0 planning approved; P00 NOT STARTED.
+**Next task:** P00 — Baseline Protection & Legacy Inventory.
+
+## Owner directives (binding)
+- Strict $0 budget. No paid services, paid trials, card or automatic upgrades. A custom domain may be purchased in the future ONLY with management approval; use free Cloudflare URL now. Redesign/defer if free limits are insufficient.
+- New isolated Drive root managed by application; do not reorganize, move, delete or modify old files, Forms, Sheets or permissions. Preserve current data and working recruitment form during development. Copy only after reconciliation and approval of the migration approach.
+- The application must manage its own public forms, questions, publication, files and folder structure. No daily manual management in Google Forms/Drive. Preserve bilingual UI and existing recruitment functions; Windows + Web. No external runtime/server for staff. No GitHub/Codex dependency for this project; versioned ZIPs and PowerShell scripts run by owner.
+- Keep V0.4.3 operational as transition baseline. No cutover without owner approval and successful acceptance/recovery. Avoid expanding scope to employee contracts/payroll in V0.5.0.
+
+## V0.4.3 baseline (verified versus pending)
+- Windows installed baseline V0.3.7; V0.4.3 source includes Windows/Web, but native V0.4.3 build has not been established. Flutter 3.47.7 / Dart 3.13.5 (previously reported). Owner working folder `V:\Projects\HR_Docs\Ali_Baba_Recruitment_Windows_Web_0.4.3`.
+- Web V0.4.3 deployed: `https://ali-baba-recruitment.alibabasupermarket13.workers.dev`; deployment ID reported `e001a0d5-2c2b-49d8-8476-dbd2cf296725`. Local and cache-busted remote version.json both 0.4.3. Initial version check failed, likely cache, not proven root cause. Analyzer zero issues; Worker mock tests 36/36; anonymous write and CV endpoints returned HTTP 401. Arabic fully corrected per owner. Login/session restore and read synchronization confirmed. Owner permanently deleted a previously Windows-created test applicant from Web; both synchronized. This is not full bidirectional CRUD acceptance. Browser automation DEFERRED, not passed. Authenticated Web creation/edit, complete audit parity and CV coverage remain pending. Owner CV opened; staff CV 403 due to Drive permission; individual Viewer access resolved that example. Other CVs not exhaustively verified.
+- Source ZIP `Ali_Baba_Recruitment_Windows_Web_0.4.3.zip` SHA256 `1e05eb32deb8f9f7a8c1805e705345be862ba008cebb466e98ca685403254114`; native baseline `Ali_Baba_Recruitment_Native_Windows_0.3.7.zip` SHA256 `f71963a83d24eb34924cc083b600f735ca75aa6d45bf704ede8263a1a4568a1a`. Hashes computed on existing archives in current session; P00 still needs full baseline inventory and evidence. No credentials/secrets in this handover. Do not request or print secrets.
+
+## Existing resources (legacy; read-only in new project)
+- Original responses Sheet ID `1A6BOYXn75BYGVX6fLiTKoAWfh5uqYSxINWee0YwhD3o`, tab `Form Responses 1` (never write original); separate HR management Sheet ID `1gHAXQEa41iywlAP8K-qel2u5LVY01XWUYIe68r1w2lg`, append-only `App Journal` with event revisions and tombstones. Legacy Excel imports also need provenance reconciliation.
+- Existing Cloudflare Worker `ali-baba-recruitment`; D1 `ali-baba-recruitment-sessions`, ID `ff98c08c-c9e8-43b4-b488-22063612d08e`, binding `SESSIONS`, tables `oauth_attempts`, `sessions`. Existing Google OAuth project `ali-baba-recruitment`, desktop/web clients, production consent; owner previously configured secrets privately. Keep old bindings and OAuth operational; new isolated resources for V0.5.
+- Drive main responses folder [link](https://drive.google.com/drive/folders/1EnCyV1hqNNlnoZkUpv-AvpwlMKV9ulLxU1RVAoBE4jwhi5RqbybVdwZ1SdzaTuRfHKfRZ5VM). Connector read-only audit found 7 same-name CV question folders, direct file counts 188, 33, 45, 14, 16, 87, 20 = 403 files. All contain files created in December 2026; not necessarily unique CVs or valid linked files. Repeated CV columns in the responses sheet suggest per-question upload folders. Some non-CV formats exist. Other similarly named folders outside this parent also found, not reconciled. Parent and child permissions differ; the root cause of all individual permissions has not been verified. No Drive edits by assistant during audit. Owner manually granted permissions during V0.4.3 troubleshooting.
+
+## Next conversation instructions
+Start P00, not P01 or coding V0.5 immediately. Verify old source archives and deployment, read-only inventory of source records and journal, file IDs/links and legacy provenance; produce risk register and checkpoint. No legacy writes, moves, permission changes, migrations or new deployments. No need to ask owner to repeat known details. Use connected Drive tools if available, minimize personal data in outputs. Report actual PASS/FAIL/NOT_RUN and unresolved risks. P01 must prove free storage capacity, unattended narrow Google OAuth storage authorization and D1/Worker free-limit feasibility with synthetic data before committing implementation. Do not claim a task complete unless verified. 
+
+---
+
+# Approved engineering plan (updated for strict zero budget)
+
+# Ali Baba HR Platform — V0.5.0
+## Engineering baseline and execution plan
+Date: 2026-12-14 | Status: Owner approved direction and strict zero-budget constraint; P00 not yet started. No V0.5 infrastructure or production changes performed.
+
+### 1. Objective and non-negotiable constraints
+Replace the dependency on legacy Google Forms and Sheets with an independently managed recruitment platform. Preserve the existing Windows/Web bilingual UX and functional workflows. Keep V0.4.3 available until cutover; do not alter, move, delete or reorganize legacy Drive files, forms, sheets or permissions during development and migration. The existing form remains live until an explicitly approved cutover. Strict $0 budget for the present project: no paid service, trial requiring payment, billing activation, or payment card for this project. Only a future custom domain may be considered if management separately approves it. No local server, Docker or additional runtime required for ordinary users. Windows installer and Web URL remain the delivery methods. Work in separate versioned source packages; no GitHub requirement.
+
+Known baseline: V0.4.3 built, analyzer clean, 36/36 Worker mock tests passed, public anonymous write/CV probes returned 401, Arabic visually accepted and cross-platform permanent deletion manually verified. Browser automation deferred; authenticated creation/editing, CV coverage, audit parity and broader Windows/Web acceptance not complete. Drive audit identified 403 files across seven same-name folders under the current responses parent. These are files, not necessarily unique CVs or linked applications. Legacy reconciliation must also consider other folders, original response columns, manual entries and the App Journal.
+
+### 2. Architecture and data ownership
+- Flutter Windows and authenticated Web share domain models, UI and an API client. Windows no longer writes Sheets directly in V0.5; use the same HTTPS API as Web. Keep desktop OAuth using a system browser, state/PKCE and short-lived one-use exchange; store credentials in OS Credential Manager. Browser uses secure HttpOnly session cookies with CSRF/origin protection. No Google storage token in clients.
+- Public mobile-first bilingual application website: separate route/origin boundary and public API surface; no access to administrative data. No applicant Google account required. Stable public form slugs and immutable published versions.
+- New Cloudflare Worker(s) and separate D1 databases/bindings for development/staging/production as quota permits; no reuse of production V0.4.3 bindings. Central API with server validation, prepared SQL, pagination, indexes, idempotency, optimistic concurrency, transactional audit writes, UTC timestamps and Beirut display time. Network failure never becomes false success. Versioned migrations and compatible deployment/rollback strategy.
+- D1 is the authoritative operational store, Drive is the authoritative attachment store and independent backup destination. Google Sheets/XLSX are exports only, not writable replicas. D1 contains metadata and opaque internal attachment IDs, not document binaries. Cache of exported reports is never authoritative.
+- Google login identifies staff by verified stable subject and email, with owner-controlled allowlist, revocation, minimal Owner versus HR distinction only (no complex role matrix). This is a proposed necessary change from legacy Drive-only authorization because D1 is now authoritative. Owner approval required for membership, publication settings and destructive administrative actions; ordinary recruitment actions remain HR-accessible. Deny all by default. No authorization based only on possessing a Google login.
+- Separate Google OAuth storage connection, preferably dedicated organization-controlled account or existing owner account with a separate app authorization and narrow drive.file scope for app-created files. Test actual ability to create, upload, read and restore; encrypted refresh token on server, key in Worker secret, revoke/rotate and reconnect workflow. No broad access to legacy Drive for normal runtime. For migration only, temporary authorized read scope under owner control, revoke after import. Service accounts cannot own consumer My Drive files; do not assume shared drives are available. No credentials in source/ZIP/logs. If narrow scope or reliable unattended storage access cannot be proven, stop before expanding permissions or switching providers.
+
+### 3. Drive layout (new root, created by application)
+```
+Ali Baba HR Platform/
+  01 - Database/            # protected portable exports, not live database
+  02 - Forms/               # immutable published form JSON exports
+  03 - Applicants/          # application-ID folders, attachments
+  04 - Employees/           # reserved, no employee module in V0.5
+  05 - Documents/           # authorized internal documents
+  06 - Reports/             # generated XLSX/PDF reports
+  07 - Archive/             # controlled archive exports/retention
+  08 - Backups/             # encrypted snapshots and manifests
+```
+Store actual folder IDs in D1, not names; bootstrap is resumable/idempotent, never searches/deletes legacy folders by name. No public link sharing; do not grant HR direct access to the root by default. Serve attachments through authenticated API after checking application link and authorization. Provide owner-visible storage diagnostics, orphan reconciliation and quota notices. Use stable generated identifiers, original filename only as sanitized metadata. Avoid moving files on status changes; archive state in D1, preserve references.
+
+### 4. Core models and behavior
+Logical entities: users/access_allowlist, sessions, departments, jobs, forms, form_versions, question_definitions, applications, answers, attachments, interviews, evaluations, training, status_history, audit_events, import_runs/import_map, upload_attempts, settings, backup_runs. Schema separates stable application IDs and legacy provenance, answer types and original values; timestamps and timezone preserved. Unique source keys and idempotency keys prevent duplicates. Version/revision checked on updates. Enforce valid status transitions, soft-delete/restoration and confirmed permanent deletion policy with explicit retention rules. Audit event and successful state mutation committed atomically. Audit is append-only through application API; not claim immutable against Cloudflare account administrator. Personal data minimized in logs; no access tokens, CV bytes or full answer payload in routine logs.
+
+Form Builder: drafts, preview, publish/unpublish, versioned schemas, section/department routing, text/long text, choice, multiple choice, numbers, dates, phone/email, file inputs, required fields, configurable validations, conditional branches with loop detection, bilingual labels, ordering. Never edit a published schema in place. Old applications retain original version, question IDs, labels and answers. Public form performs server-side validation of published version, rate limiting and Turnstile verification, duplicate-submit handling, clear privacy notice and success receipt only after durable commit. Public users cannot choose arbitrary folder IDs or access documents. CV upload allowlist PDF/JPEG/PNG and DOCX if validated, proposed 10 MB/file, max 2 files per application initially. Enforce byte limits and signature/type checks, safe filename, bounded streaming, quarantine/review for suspicious or unsupported files; no claim of antivirus scanning unless implemented and tested. Serve safe preview types with restrictive headers, download other permitted files; no executable or active HTML rendering. Legacy unexpected file types retained as original provenance and flagged for restricted review, not executed. Upload state machine with retry/idempotency, pending/committed records and orphan cleanup (D1 and Drive cannot share one atomic transaction). If upload/commit fails show recoverable error, never accept incomplete required attachment.
+
+### 5. Migration, cutover and rollback
+A. Freeze source *code baseline*, not live data; verify source archive hash, deployment identifier, configuration inventory and secure export. Do not copy OAuth secrets into archives. Establish baseline record counts by status/source and actual linked file IDs.
+B. Read-only inventory of all source response columns (including repeated CV questions), current state/journal and manually created records, legacy Excel provenance and attachments. Inventory file metadata, link ownership/type, missing/denied/external URLs, duplicates and unsupported types; don't infer link from name. Preserve current journal-derived effective state, history and tombstones. Keep original timestamps/IDs and source references. Reconcile counts, no hidden resurrection of deleted records.
+C. Dry-run transformation into isolated staging; report each imported/skipped/conflict/error reason. Copy referenced files to new root; verify byte size/checksum where available, link mapping, and no public shares; original unchanged. Unique legacy keys prevent duplicates on replay. Preserve original form answers, not only normalized fields. No missing file silently treated as successful. Staging production data only with restricted access, or synthetic data for testing; no public exposure.
+D. Initial import while legacy is live, then repeat delta import from both form and journal. Cutover requires owner approval, a short scheduled pause of legacy writes/submissions, final delta and reconciliation, backup and restore verification, test new public submission, confirm both clients point to new API, publish new URL and retire old entrypoint only after acceptance. Preserve old link/archive instructions, do not delete old form. Never allow concurrent independent writes to old and new authoritative stores after cutover.
+E. Rollback: retain old deployment/source/data untouched, pause new submissions/writes if rollback needed, export and reconcile every new post-cutover submission/mutation before reopening legacy. If safe replay not proven, keep maintenance/read-only and recover forward; no silent loss. Owner approves any switchback. No destructive action on legacy without separate explicit authorization.
+
+### 6. Backup, recovery, security and health
+Daily encrypted portable logical export of data/form definitions/audit/attachment map to Drive using consistent snapshot method (verify D1 export API or consistent application-level export in proof of concept); attachments protected by independent backup copies/versioned inventory, not just IDs. Proposed 7 daily + 4 weekly + 12 monthly backups subject to quota and retention approval; encryption keys recovery separately under owner control, not in Drive or code. Downloadable owner backup, offline copy periodically, integrity hash and restore to isolated database/root before launch; propose metadata RPO <=24h for independent backups and RTO <=4h, to be measured. D1 Time Travel supplements, does not replace, independent backups. No automatic purge of legacy or unverified backups. Align applicant retention, audit retention, legal/consent and deletion policy before production; do not promise deletion from historic backups before retention expires.
+
+Security: strict route authorization, separate public/admin surface, CSRF/CORS and CSP, no public attachment endpoints, no arbitrary Drive proxy, server-side permissions and row/object linkage, secure session revocation, no PII in analytics/logs, rate limits, validation and SQL binding, least privilege, dependency/license review, secret rotation, restricted backups, abuse and upload limits. System Health: API/database/Drive auth status, quota and last backup, upload retry queue, migration report; owner alerted on failures without sensitive contents. Staff online only for committed operations; no silent local persistence of PII.
+
+### 7. Execution stages and acceptance gates
+| Stage | Deliverable | Gate |
+|---|---|---|
+| P00 | Freeze V0.4.3 source/versions, inventory legacy, risk register | Verified baseline ZIP/hash and source read-only manifest |
+| P01 | Isolated Worker/D1 and storage proof of concept | Owner auth, narrow storage OAuth, create/upload/read/backup restore with synthetic data, cost/quota check; no legacy writes |
+| P02 | Database, API, access, audit | Authorization matrix, transaction/conflict/idempotency/validation tests |
+| P03 | Drive manager, upload and recovery | Folder bootstrap repeat-safe, PDF preview, rejected unsupported/oversize files, outage/retry/orphan tests |
+| P04 | Form Builder and immutable publishing | Bilingual conditional forms, draft/publish/versioning and old answer preservation |
+| P05 | Public applicant portal | Mobile submission, Turnstile, upload, duplicate retry, privacy and unauthorized-access tests |
+| P06 | Windows/Web integration | Feature parity, Arabic/English, same record edits, audit, session revocation, offline/error UX; no direct legacy writes |
+| P07 | Migration dry-run and staged import | Reconcile all source records, statuses, links, tombstones, copies/checksums and exceptions, owner acceptance |
+| P08 | Final tests and recovery | Analyzer clean, unit/integration/security/real browser + Windows checks, synthetic end-to-end, load/quota, backup/restore drill; no unresolved critical/high defects |
+| P09 | Owner-approved cutover | Final delta, no lost submissions, new portal smoke check, rollback readiness and operational handover |
+
+Every stage delivers versioned source ZIP, change log, decisions, actual test evidence (PASS/FAIL/NOT_RUN), open risks and next step. Do not silently mark deferred tests passed. Use synthetic test data until approved migration. No fixed delivery date until P01/P07 feasibility verified. Proposed phase releases V0.5.0-dev then staging/RC then final V0.5.0 only after acceptance.
+
+### 8. Cost and platform constraints (checked 2026-12-14)
+MANDATORY $0 budget; no paid fallback. Free feasibility is not yet proven. If a component cannot operate safely within verified free limits, redesign or defer it. A custom domain may be considered only after separate management approval; the free workers.dev URL remains the current delivery mechanism. Workers Free 100,000 requests/day, 10ms CPU/invocation; D1 Free 5m rows read/day, 100k written/day, 500MB/database, 5GB/account total and 10 databases/account; 7-day Time Travel. Limits shared with other account resources, exceeding daily D1 quotas causes queries to fail. Workers Paid starts $5/month/account, additional usage/services may cost extra; do not activate for this project. Turnstile free option. Personal Google accounts normally have 15GB shared Drive/Gmail/Photos, actual owner free capacity and API quotas not verified. Example 403 files at 2MB average would add ~806MB if copied; actual sizes and backup overhead must be measured. Streaming, bounded batches, indexed queries, pagination and quota diagnostics; stop or degrade safely rather than surprise billing. Test real CPU and abuse limits, backup export approach and storage connection before committing architecture. No paid tier, paid trial or automatic upgrade.
+
+Official references:
+- https://developers.cloudflare.com/workers/platform/pricing/
+- https://developers.cloudflare.com/d1/platform/pricing/
+- https://developers.cloudflare.com/d1/platform/limits/
+- https://developers.cloudflare.com/d1/reference/time-travel/
+- https://developers.cloudflare.com/d1/best-practices/import-export-data/
+- https://developers.cloudflare.com/turnstile/plans/
+- https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+- https://developers.google.com/workspace/drive/api/guides/about-shareddrives
+- https://developers.google.com/workspace/drive/api/guides/manage-uploads
+- https://support.google.com/accounts/answer/6374270
+
+### 9. Owner decisions / blockers
+Plan proposes minimal in-app allowlist and owner/HR distinction, not complex roles; exact access policy still to be confirmed before implementation; storage authorization account choice, retention, backup targets and approved cutover window to be confirmed before relevant implementation. Current actual storage quota and paid plan status not verified, unattended narrow OAuth and free CPU/backup feasibility require P01 tests; legacy counts beyond 403 folder items and exact current journal state require P00/P07 reconciliation. No infrastructure creation, Drive permission edits, migration or new deployment performed by this planning deliverable. Next step P00 then P01 using synthetic data.

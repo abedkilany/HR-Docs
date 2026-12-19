@@ -1,0 +1,30 @@
+{
+  "name": "ali-baba-hr-v050-dev",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-14",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "assets": {
+    "directory": "./staged_assets",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ali-baba-hr-v050-dev",
+      "database_id": "0ef4df2e-ae62-471e-babf-8c2e651de930"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": false
+  }
+}

@@ -1,0 +1,8 @@
+PASS exact P05-03 Worker bytes SHA256 c4aecd1c2f3ab37626b18cc225859a271bb76415d31f6f9b31082cb5974a8323
+PASS original logo SHA256 68d3a8ed4d6ca537328f5d48aba934981ca53366e7f9ea655edc41ce89ed499e
+PASS original app icon SHA256 2ced46b7f3236d32596af5547c23e397d7563a544992c7b7eeaf1b89fcd83054
+PASS original ThemeData preserved with Arabic boolean parameter substitution only
+PASS no legacy origin in runtime Dart source
+PASS dev worker, DB binding ID and hourly cron target verified against handover
+NOT_RUN Flutter analyzer, Flutter tests, Web/Windows compilation (SDK unavailable in container)
+NOT_RUN hosted deployment, browser rendering and hosted auth
