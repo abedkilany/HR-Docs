@@ -113,6 +113,18 @@ test('revoked Drive account cannot be confirmed again',async()=>{
  assert.equal(audits.account,null);
 });
 
+test('revoked Drive account page offers reconnect but hides confirmation',async()=>{
+ const {db,audits}=storageHarness(),fetchImpl=driveFetch();
+ audits.revokedAccount={detail_json:JSON.stringify({account:'new-account',plan:PLAN})};
+ const response=await driveApprovalApi(new Request(ORIGIN+'/staff/p07/drive'),{DB:db},{fetchImpl,authenticate:async()=>actor,getToken:async()=>'private-token'});
+ assert.equal(response.status,200);
+ const html=await response.text();
+ assert.match(html,/أعد ربط Google Drive واختر حساب التخزين الصحيح/);
+ assert.match(html,/action="\/staff\/p07\/drive\/reconnect"/);
+ assert.doesNotMatch(html,/action="\/staff\/p07\/drive\/account-confirm"/);
+ assert.doesNotMatch(html,/اعتماد الحساب والمجلد وبدء P07/);
+});
+
 test('P07 start stays blocked until the owner confirms the Drive account',async()=>{
  const {db}=storageHarness(),fetchImpl=driveFetch();let folderWrites=0;
  const request=new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/x-www-form-urlencoded'},body:'confirm=yes&plan='+PLAN});
