@@ -33,6 +33,8 @@ if ($config.name -ne $expectedWorker -or $config.d1_databases.Count -ne 1 -or
 
 foreach ($relativePath in @(
     'cloudflare\p07_activation.mjs',
+    'cloudflare\p07_owner_mapping.mjs',
+    'migration\p07_owner_mapping_check.mjs',
     'cloudflare\p07_drive_approval.mjs',
     'cloudflare\p07_drive_pipeline.mjs',
     'migration\p07_activation_schema.sql',
@@ -52,6 +54,14 @@ $backupHashes = foreach ($path in $backupPaths) {
 }
 if ($backupHashes[0] -ne $expectedBackupSha256 -or $backupHashes[1] -ne $expectedBackupSha256) {
     throw 'The two local restore point copies do not match the recorded SHA-256.'
+}
+
+# Verify the approved source census and eligibility against the pinned local restore.
+# Only aggregate status is printed; no private rows are exported.
+$nodeCommand = Get-Command 'node' -ErrorAction Stop
+& $nodeCommand.Source (Join-Path $repo 'migration\p07_owner_mapping_check.mjs') $backupPaths[0]
+if ($LASTEXITCODE -ne 0) {
+    throw 'P07 owner mapping preflight failed. Do not deploy or approve Drive.'
 }
 
 $wranglerCommand = Get-Command 'wrangler.cmd' -ErrorAction SilentlyContinue
