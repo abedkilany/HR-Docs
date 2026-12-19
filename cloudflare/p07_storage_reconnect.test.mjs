@@ -26,8 +26,13 @@ test('owner Drive reconnect forces account selection and is blocked after P07 st
  const db=reconnectDb(),env={...oauthEnv,DB:db};
  const request=new Request(ORIGIN+'/staff/p07/drive/reconnect',{method:'POST',headers:{Origin:ORIGIN}});
  const response=await beginP07StorageReconnect(request,env,{authenticate:async()=>actor});
- assert.equal(response.status,303);
- const location=new URL(response.headers.get('Location'));
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-type'),/text\/html; charset=utf-8/);
+ const html=await response.text();
+ assert.match(html,/متابعة إلى Google واختيار الحساب/);
+ const link=html.match(/href="([^"]+)"/);
+ assert.ok(link);
+ const location=new URL(link[1].replace(/&amp;/g,'&'));
  assert.equal(location.origin,'https://accounts.google.com');
  assert.equal(location.searchParams.get('prompt'),'select_account consent');
  assert.equal(location.searchParams.get('scope'),'https://www.googleapis.com/auth/drive.file');

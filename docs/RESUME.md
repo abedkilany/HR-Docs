@@ -78,6 +78,8 @@ confirmed. That action creates no P07 folder and performs no migration. The
 owner must first confirm the displayed storage account in a dedicated step;
 only then does the separate **Approve account, folder, and start P07** action
 appear. Confirm the displayed storage email and quota before approving it.
+Storage OAuth first displays an explicit **Continue to Google** link so the
+owner can complete account selection in the same browser tab.
 That account-confirmation event stores only the Drive account identifier and
 plan hash; it does not create folders or upload data. Same-origin form posts
 accept a normalized matching `Origin`, or the pair `Sec-Fetch-Site: same-origin`
