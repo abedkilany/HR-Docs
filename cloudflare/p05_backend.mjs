@@ -8,6 +8,7 @@ const DRIVE = 'https://www.googleapis.com/drive/v3';
 const enc = new TextEncoder(), dec = new TextDecoder();
 const BASE = {'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; form-action 'self' https://accounts.google.com; base-uri 'none'; frame-ancestors 'none'"};
 const clearCookie = '__Host-p01state=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
+const clearReturnCookie = '__Host-p01return=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 const json = (x,status=200,extra={}) => new Response(JSON.stringify(x,null,2),{status,headers:{...BASE,'Content-Type':'application/json; charset=utf-8',...extra}});
 function b64(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 function unb64(s){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));}
@@ -182,6 +183,23 @@ async function finishStaff(req,env,u){if(!staffConfigured(env))throw new SafeErr
  }else{const account=await db.prepare('SELECT u.id FROM hr_users u JOIN hr_access_allowlist a ON a.id=u.allowlist_id WHERE a.enabled=1 AND a.google_sub=? AND u.google_sub=a.google_sub AND a.email_normalized=?').bind(person.sub,person.email).first();if(!account){await claimStaffInvite(db,person,now,digest,uid,event);return redirectStaff('/staff',[cookieSet(STATE_COOKIE,'',0),cookieSet(SESSION_COOKIE,raw,STAFF_TTL/1000)]);}const results=await db.batch([db.prepare('INSERT INTO hr_sessions(token_hash,user_id,created_at_ms,expires_at_ms) SELECT ?,u.id,?,? FROM hr_users u JOIN hr_access_allowlist a ON a.id=u.allowlist_id WHERE u.id=? AND a.enabled=1 AND a.google_sub=? AND u.google_sub=a.google_sub AND a.email_normalized=?').bind(digest,now,now+STAFF_TTL,account.id,person.sub,person.email),db.prepare("INSERT INTO hr_audit_events(id,actor_user_id,action,entity_type,entity_id,occurred_at_ms,request_id) SELECT ?,user_id,'staff.login','user',user_id,?,? FROM hr_sessions WHERE token_hash=?").bind(event,now,event,digest)]);if(results.some(r=>r.meta?.changes!==1))throw new SafeError('STAFF_NOT_ALLOWED',403);}
  return redirectStaff('/staff',[cookieSet(STATE_COOKIE,'',0),cookieSet(SESSION_COOKIE,raw,STAFF_TTL/1000)]);}
 async function staffSession(req,env){const raw=cookieGet(req,SESSION_COOKIE);if(!validRandom(raw))return null;const digest=await hexHash(raw);return env.DB.prepare('SELECT s.token_hash,u.id AS user_id,a.role FROM hr_sessions s JOIN hr_users u ON u.id=s.user_id JOIN hr_access_allowlist a ON a.id=u.allowlist_id WHERE s.token_hash=? AND s.revoked_at_ms IS NULL AND s.expires_at_ms>? AND a.enabled=1 AND a.google_sub=u.google_sub').bind(digest,Date.now()).first();}
+export async function beginP07StorageReconnect(req,env,{authenticate=staffSession}={}){
+ const u=new URL(req.url);if(u.origin!==ORIGIN||u.pathname!=='/staff/p07/drive/reconnect')return json({status:'FAIL',error:'NOT_FOUND'},404);
+ if(req.method!=='POST')return json({status:'FAIL',error:'METHOD_NOT_ALLOWED'},405);
+ if(req.headers.get('Origin')!==ORIGIN)return json({status:'FAIL',error:'INVALID_ORIGIN'},403);
+ const actor=await authenticate(req,env);if(!actor)return json({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);if(actor.role!=='owner')return json({status:'FAIL',error:'FORBIDDEN'},403);
+ if(!configured(env))return json({status:'FAIL',error:'STORAGE_NOT_CONFIGURED'},503);
+ const run=await env.DB.prepare('SELECT state,folder_id FROM p07_drive_run WHERE id=1').first();
+ const approval=await env.DB.prepare("SELECT id FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();
+ if(!run||run.state!=='awaiting_owner'||run.folder_id||approval)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409);
+ const state=random(),verifier=random();
+ await env.DB.batch([env.DB.prepare('DELETE FROM p01_oauth_state WHERE expires < ?').bind(Date.now()),env.DB.prepare('INSERT INTO p01_oauth_state (state,verifier,expires) VALUES (?,?,?)').bind(state,verifier,Date.now()+600000)]);
+ const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'code',scope:SCOPE,access_type:'offline',prompt:'select_account consent',state,code_challenge:b64(await hash(verifier)),code_challenge_method:'S256'});
+ const headers=new Headers({...BASE,Location:'https://accounts.google.com/o/oauth2/v2/auth?'+params});
+ headers.append('Set-Cookie','__Host-p01state='+state+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600');
+ headers.append('Set-Cookie','__Host-p01return='+state+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600');
+ return new Response(null,{status:303,headers});
+}
 async function staffRoutes(req,env,u){const path=u.pathname, method=req.method;if(path==='/oauth/staff/callback'){if(method!=='GET')return json({status:'METHOD_NOT_ALLOWED'},405);try{return await finishStaff(req,env,u);}catch(e){return json({status:'FAIL',error:e instanceof SafeError?e.code:'STAFF_CALLBACK_FAILED'},e instanceof SafeError?e.status:503,{'Set-Cookie':cookieSet(STATE_COOKIE,'',0)});}}
  if(path==='/staff'&&method==='GET'){const s=await staffSession(req,env);return s?staffHTML('<p>PASS — Signed in as '+(s.role==='owner'?'Owner':'HR')+'</p><p><a href="/staff/recruitment">Recruitment</a> | <a href="/staff/operations">Applications / training alerts</a>'+ (await portalUploadMigration(env.DB)?' | <a href="/staff/portal/inbox">Portal inbox</a>':'')+'</p>'+ (s.role==='owner'?'<p><a href="/staff/accounts">Manage staff accounts</a> | <a href="/staff/forms">Form Builder</a> | <a href="/staff/p07/drive">Approve P07 Drive</a></p>':'') +'<form method="post" action="/staff/logout"><button>Sign out</button></form>'):staffHTML('<p>Staff login test</p><form method="post" action="/staff/login"><button>Sign in with Google</button></form><h2>First owner setup (one time)</h2><form method="post" action="/staff/bootstrap"><label>Setup key <input name="key" type="password" required maxlength="64" autocomplete="off"></label> <button>Register owner with Google</button></form>');}
  if(path==='/api/v1/me'&&method==='GET'){const s=await staffSession(req,env);return s?json({status:'PASS',role:s.role}):json({status:'UNAUTHORIZED'},401);}
@@ -599,16 +617,19 @@ export default {async scheduled(controller,env){await archiveDue(env);await port
   if(form.get('action')==='attachment'){await init(env.DB);return json(await attachmentTest(env));}
   if(form.get('action')!=='connect')return json({status:'INVALID_ACTION'},400);
   await init(env.DB);const state=random(),verifier=random();await env.DB.batch([env.DB.prepare('DELETE FROM p01_oauth_state WHERE expires < ?').bind(Date.now()),env.DB.prepare('INSERT INTO p01_oauth_state (state,verifier,expires) VALUES (?,?,?)').bind(state,verifier,Date.now()+600000)]);
-  const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'code',scope:SCOPE,access_type:'offline',prompt:'consent',state,code_challenge:b64(await hash(verifier)),code_challenge_method:'S256'});
+  const params=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'code',scope:SCOPE,access_type:'offline',prompt:'select_account consent',state,code_challenge:b64(await hash(verifier)),code_challenge_method:'S256'});
   return new Response(null,{status:303,headers:{...BASE,Location:'https://accounts.google.com/o/oauth2/v2/auth?'+params,'Set-Cookie':'__Host-p01state='+state+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600'}});
  }
  if(u.pathname==='/oauth/storage/callback'&&req.method==='GET'){
   const state=u.searchParams.get('state')||'';const cookie=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('__Host-p01state='))?.slice('__Host-p01state='.length)||'';
+  const returnState=(req.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('__Host-p01return='))?.slice('__Host-p01return='.length)||'';
   if(!/^[A-Za-z0-9_-]{43}$/.test(state)||!await equals(state,cookie))return json({status:'FAIL',error:'INVALID_OAUTH_STATE'},403,{'Set-Cookie':clearCookie});
   const row=await env.DB.prepare('DELETE FROM p01_oauth_state WHERE state=? AND expires>=? RETURNING verifier').bind(state,Date.now()).first();if(!row)return json({status:'FAIL',error:'EXPIRED_OR_USED_STATE'},403,{'Set-Cookie':clearCookie});
   const code=u.searchParams.get('code');if(!code||u.searchParams.has('error'))return json({status:'FAIL',error:'GOOGLE_CONSENT_NOT_COMPLETED'},400,{'Set-Cookie':clearCookie});
+  if(returnState===state){const run=await env.DB.prepare('SELECT state,folder_id FROM p07_drive_run WHERE id=1').first(),approval=await env.DB.prepare("SELECT id FROM hr_audit_events WHERE id='p07-drive-approval-v1'").first();if(!run||run.state!=='awaiting_owner'||run.folder_id||approval)return json({status:'FAIL',error:'P07_ALREADY_STARTED'},409,{'Set-Cookie':clearCookie});}
   const t=await googleToken(env,{grant_type:'authorization_code',code,redirect_uri:REDIRECT,code_verifier:row.verifier});if(!t.refresh_token||!(t.scope||'').split(/\s+/).includes(SCOPE))throw new SafeError('REFRESH_TOKEN_OR_SCOPE_MISSING');
   const cipher=await seal(t.refresh_token,env);await env.DB.prepare('INSERT INTO p01_storage(id,refresh_cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET refresh_cipher=excluded.refresh_cipher').bind(cipher).run();
+  if(returnState===state){const headers=new Headers({...BASE,Location:'/staff/p07/drive?storage=reauthorized'});headers.append('Set-Cookie',clearCookie);headers.append('Set-Cookie',clearReturnCookie);return new Response(null,{status:303,headers});}
   return json({status:'PASS',storage:'AUTHORIZED',refresh_token:'SAVED_ENCRYPTED',next:'Return to /p01 and select Test storage' },200,{'Set-Cookie':clearCookie});
  }
  return json({status:'METHOD_NOT_ALLOWED'},405);

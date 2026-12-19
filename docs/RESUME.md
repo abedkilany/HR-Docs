@@ -60,3 +60,21 @@ table. Production cutover and any later individual job mapping are separate.
 Targeted synthetic tests (Node 24):
 `node --test cloudflare/p07_activation.test.mjs migration/p07_activation_integration.test.mjs`.
 These tests do not use the private backup, access Drive, or deploy DEV.
+
+## DEV Drive account reauthorization (19 December 2026)
+
+P07 reads the storage identity from Google Drive `about` using the refresh token
+in `p01_storage`. This token is separate from the Google OAuth session used to
+sign in to HR. The refresh token is encrypted with `P01_TOKEN_KEY`; never print
+or export it. Storage OAuth now requests `select_account consent`, and the
+owner-only **Choose or reconnect Google Drive account** action is available
+while P07 is still `awaiting_owner`. Completing OAuth replaces only the
+encrypted storage token and returns to the P07 page; it does not start uploads.
+
+If the configured app root belongs to the previous storage account, the page
+keeps that root and its files untouched. It offers an explicit action to create
+a separate empty, account-scoped P07 root. That action creates no P07 folder
+and performs no migration. The final **Approve account, folder, and start P07**
+action remains the separate migration authorization step. Confirm the displayed
+storage email and quota before approving it. Production and original files must
+remain unchanged.

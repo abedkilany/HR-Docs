@@ -1,11 +1,11 @@
 // P06 Flutter adapter: existing P05 transactional writes retained; authenticated JSON reads added.
 import {adminApi} from './admin.mjs';
-import backend from './p05_backend.mjs';
+import backend,{beginP07StorageReconnect} from './p05_backend.mjs';
 import {nativeStart,nativeCallback,nativeExchange,nativeTransport} from './native.mjs';
 import {attachmentApi} from './attachments.mjs';
 import {mutationApi} from './mutations.mjs';
 import {historicalApi} from './historical.mjs';
-import {driveApprovalApi} from './p07_drive_approval.mjs';
+import {driveApprovalApi,drivePrepareApi} from './p07_drive_approval.mjs';
 import {drivePipelineApi,driveRunnerScript} from './p07_drive_pipeline.mjs';
 const ORIGIN='https://ali-baba-hr-v050-dev.alibabasupermarket13.workers.dev';
 const policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
@@ -25,6 +25,8 @@ export default {
   if(['/api/v1/history/records','/api/v1/history/record','/api/v1/history/excel'].includes(u.pathname))return historicalApi(request,env,backend,ctx);
   if(u.pathname==='/staff/p07/drive/run')return drivePipelineApi(request,env);
   if(u.pathname==='/staff/p07/drive/runner.js')return driveRunnerScript(request,env);
+  if(u.pathname==='/staff/p07/drive/reconnect')return beginP07StorageReconnect(request,env);
+  if(u.pathname==='/staff/p07/drive/prepare')return drivePrepareApi(request,env);
   if(u.pathname.startsWith('/api/v1/admin/'))return adminApi(request,env,backend,ctx);
   if(['/api/v1/attachment/upload','/api/v1/attachment/remove','/api/v1/application/create'].includes(u.pathname))return mutationApi(request,env,backend,ctx);
   if(['/api/v1/attachments','/api/v1/attachment/content'].includes(u.pathname))return attachmentApi(request,env,backend,ctx);
