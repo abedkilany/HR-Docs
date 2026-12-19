@@ -9,6 +9,13 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const BASE = {'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; form-action 'self' https://accounts.google.com; base-uri 'none'; frame-ancestors 'none'"};
 const clearCookie = '__Host-p01state=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 const clearReturnCookie = '__Host-p01return=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
+export function p07MutationOriginAllowed(req,path){
+ const raw=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site')||'',mode=req.headers.get('Sec-Fetch-Mode')||'';let allowed=false,host='';
+ if(raw){try{const parsed=new URL(raw);host=parsed.host;allowed=parsed.origin===ORIGIN}catch{allowed=false}}
+ else allowed=site==='same-origin'&&mode==='navigate';
+ if(!allowed)console.error('P07_MUTATION_ORIGIN_REJECTED',JSON.stringify({path,method:req.method,originPresent:!!raw,originHost:host,fetchSite:site,fetchMode:mode}));
+ return allowed;
+}
 const json = (x,status=200,extra={}) => new Response(JSON.stringify(x,null,2),{status,headers:{...BASE,'Content-Type':'application/json; charset=utf-8',...extra}});
 function b64(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 function unb64(s){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));}
@@ -186,7 +193,7 @@ async function staffSession(req,env){const raw=cookieGet(req,SESSION_COOKIE);if(
 export async function beginP07StorageReconnect(req,env,{authenticate=staffSession}={}){
  const u=new URL(req.url);if(u.origin!==ORIGIN||u.pathname!=='/staff/p07/drive/reconnect')return json({status:'FAIL',error:'NOT_FOUND'},404);
  if(req.method!=='POST')return json({status:'FAIL',error:'METHOD_NOT_ALLOWED'},405);
- if(req.headers.get('Origin')!==ORIGIN)return json({status:'FAIL',error:'INVALID_ORIGIN'},403);
+ if(!p07MutationOriginAllowed(req,u.pathname))return json({status:'FAIL',error:'INVALID_ORIGIN'},403);
  const actor=await authenticate(req,env);if(!actor)return json({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);if(actor.role!=='owner')return json({status:'FAIL',error:'FORBIDDEN'},403);
  if(!configured(env))return json({status:'FAIL',error:'STORAGE_NOT_CONFIGURED'},503);
  const run=await env.DB.prepare('SELECT state,folder_id FROM p07_drive_run WHERE id=1').first();

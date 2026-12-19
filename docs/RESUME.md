@@ -73,8 +73,14 @@ encrypted storage token and returns to the P07 page; it does not start uploads.
 
 If the configured app root belongs to the previous storage account, the page
 keeps that root and its files untouched. It offers an explicit action to create
-a separate empty, account-scoped P07 root. That action creates no P07 folder
-and performs no migration. The final **Approve account, folder, and start P07**
-action remains the separate migration authorization step. Confirm the displayed
-storage email and quota before approving it. Production and original files must
-remain unchanged.
+a separate empty, account-scoped P07 root after the selected account is
+confirmed. That action creates no P07 folder and performs no migration. The
+owner must first confirm the displayed storage account in a dedicated step;
+only then does the separate **Approve account, folder, and start P07** action
+appear. Confirm the displayed storage email and quota before approving it.
+That account-confirmation event stores only the Drive account identifier and
+plan hash; it does not create folders or upload data. Same-origin form posts
+accept a normalized matching `Origin`, or, if the browser omits it, the pair
+`Sec-Fetch-Site: same-origin` and `Sec-Fetch-Mode: navigate`. Rejected attempts
+log only the path, method, origin host, and fetch metadata. Production and
+original files must remain unchanged.

@@ -107,6 +107,7 @@ try {
             @{ Path = '/staff/p07/drive'; Status = 401 },
             @{ Path = '/staff/p07/drive/runner.js'; Status = 401 },
             @{ Path = '/staff/p07/drive/reconnect'; Status = 405 },
+            @{ Path = '/staff/p07/drive/account-confirm'; Status = 405 },
             @{ Path = '/staff/p07/drive/prepare'; Status = 405 },
             @{ Path = '/staff/p07/drive/run'; Status = 405 }
         )

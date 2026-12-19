@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {beginP07StorageReconnect} from './p05_backend.mjs';
-import {driveApprovalApi,drivePrepareApi,driveContext} from './p07_drive_approval.mjs';
+import {beginP07StorageReconnect,p07MutationOriginAllowed} from './p05_backend.mjs';
+import {driveApprovalApi,driveAccountConfirmApi,drivePrepareApi,driveContext} from './p07_drive_approval.mjs';
 
 const ORIGIN='https://ali-baba-hr-v050-dev.alibabasupermarket13.workers.dev';
 const PLAN='5052672757c5cc425ac60096dd55a97f6c94a6c045d54e8515e881c3b389a8df';
 const actor={user_id:'owner-user',token_hash:'a'.repeat(64),role:'owner'};
 const oauthEnv={GOOGLE_CLIENT_ID:'client-id',GOOGLE_CLIENT_SECRET:'client-secret',P01_ADMIN_KEY:'1'.repeat(64),P01_TOKEN_KEY:'2'.repeat(64)};
+
+test('P07 form origin accepts normalized same-origin and Fetch Metadata, rejects cross-site',()=>{
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:ORIGIN+'/'}}),'/staff/p07/drive'),true);
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),true);
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:'https://attacker.invalid','Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),false);
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),false);
+});
 
 function reconnectDb(state='awaiting_owner'){
  let batches=0;
@@ -41,16 +48,18 @@ test('owner Drive reconnect forces account selection and is blocked after P07 st
 
 function storageHarness(){
  const rows=new Map([['root-v1','old-account-root']]);
+ const audits={account:null,approval:null};
  const db={prepare(sql){let args=[];return {bind(...values){args=values;return this},async first(){
   if(sql.includes('p07_trial_release'))return {files:414,verified:405,blocked:9};
   if(sql.includes('count(*) AS n'))return {n:347,total:5_000_000};
   if(sql.includes('SELECT drive_id FROM hr_attachment_folders')){const id=rows.get(args[0]);return id?{drive_id:id}:null}
-  if(sql.includes("SELECT detail_json FROM hr_audit_events"))return null;
+  if(sql.includes("id='p07-drive-account-confirm-v1'"))return audits.account;
+  if(sql.includes("id='p07-drive-approval-v1'"))return audits.approval;
   if(sql.includes('SELECT state,folder_id FROM p07_drive_run'))return {state:'awaiting_owner',folder_id:null};
   if(sql.includes('SELECT id FROM hr_audit_events'))return null;
   throw Error('unexpected query: '+sql)
- },async run(){return {meta:{changes:1}}}}},async batch(){return []}};
- return {db,rows};
+ },async run(){if(sql.includes("VALUES('p07-drive-account-confirm-v1'")){audits.account={detail_json:args[4]};return {meta:{changes:1}}}return {meta:{changes:1}}}}},async batch(){return []}};
+ return {db,rows,audits};
 }
 
 function driveFetch(account='new-account',email='owner@company.example'){
@@ -74,12 +83,35 @@ test('wrong account root remains untouched and page offers account-specific empt
  const html=await response.text();
  assert.match(html,/owner@company\.example/);
  assert.match(html,/staff\/p07\/drive\/reconnect/);
- assert.match(html,/staff\/p07\/drive\/prepare/);
+ assert.match(html,/staff\/p07\/drive\/account-confirm/);
+ assert.doesNotMatch(html,/staff\/p07\/drive\/prepare/);
  assert.doesNotMatch(html,/اعتماد الحساب والمجلد وبدء P07/);
 });
 
+test('owner account confirmation records only the selected account and unlocks empty-root preparation',async()=>{
+ const {db,rows,audits}=storageHarness(),fetchImpl=driveFetch();
+ const request=new Request(ORIGIN+'/staff/p07/drive/account-confirm',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/x-www-form-urlencoded'},body:'confirmAccount=yes&plan='+PLAN});
+ const response=await driveAccountConfirmApi(request,{DB:db},{fetchImpl,authenticate:async()=>actor,getToken:async()=>'private-token'});
+ assert.equal(response.status,200);
+ assert.deepEqual(JSON.parse(audits.account.detail_json),{account:'new-account',plan:PLAN});
+ assert.equal(rows.get('root-v1'),'old-account-root');
+ const html=await response.text();
+ assert.match(html,/إنشاء مجلد تخزين فارغ لهذا الحساب/);
+ assert.doesNotMatch(html,/اعتماد الحساب والمجلد وبدء P07/);
+});
+
+test('P07 start stays blocked until the owner confirms the Drive account',async()=>{
+ const {db}=storageHarness(),fetchImpl=driveFetch();let folderWrites=0;
+ const request=new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/x-www-form-urlencoded'},body:'confirm=yes&plan='+PLAN});
+ const response=await driveApprovalApi(request,{DB:db},{fetchImpl,authenticate:async()=>actor,getToken:async()=>'private-token',createFolder:async()=>{folderWrites++;return 'should-not-create'}});
+ assert.equal(response.status,409);
+ assert.equal((await response.json()).error,'DRIVE_ACCOUNT_NOT_CONFIRMED');
+ assert.equal(folderWrites,0);
+});
+
 test('empty root setup is explicit, account-scoped, and does not start P07',async()=>{
- const {db,rows}=storageHarness(),fetchImpl=driveFetch();
+ const {db,rows,audits}=storageHarness(),fetchImpl=driveFetch();
+ audits.account={detail_json:JSON.stringify({account:'new-account',plan:PLAN})};
  const request=new Request(ORIGIN+'/staff/p07/drive/prepare',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/x-www-form-urlencoded'},body:'prepare=yes&plan='+PLAN});
  let createdScope='';
  const response=await drivePrepareApi(request,{DB:db},{fetchImpl,authenticate:async()=>actor,getToken:async()=>'private-token',createFolder:async(_db,_token,scope,parent,owner)=>{createdScope=scope;assert.equal(parent,null);assert.equal(owner.user_id,actor.user_id);rows.set(scope,'new-account-root');return 'new-account-root'}});
