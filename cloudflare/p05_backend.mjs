@@ -10,10 +10,10 @@ const BASE = {'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Cont
 const clearCookie = '__Host-p01state=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 const clearReturnCookie = '__Host-p01return=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 export function p07MutationOriginAllowed(req,path){
- const raw=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site')||'',mode=req.headers.get('Sec-Fetch-Mode')||'';let allowed=false,host='';
- if(raw){try{const parsed=new URL(raw);host=parsed.host;allowed=parsed.origin===ORIGIN}catch{allowed=false}}
+ const raw=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site')||'',mode=req.headers.get('Sec-Fetch-Mode')||'';let allowed=false,host='',originState=raw?'unparseable':'missing';
+ if(raw){try{const parsed=new URL(raw);host=parsed.host;originState='valid';allowed=parsed.origin===ORIGIN}catch{allowed=site==='same-origin'&&mode==='navigate'}}
  else allowed=site==='same-origin'&&mode==='navigate';
- if(!allowed)console.error('P07_MUTATION_ORIGIN_REJECTED',JSON.stringify({path,method:req.method,originPresent:!!raw,originHost:host,fetchSite:site,fetchMode:mode}));
+ if(!allowed)console.error('P07_MUTATION_ORIGIN_REJECTED',JSON.stringify({path,method:req.method,originPresent:!!raw,originHost:host,originState,fetchSite:site,fetchMode:mode}));
  return allowed;
 }
 const json = (x,status=200,extra={}) => new Response(JSON.stringify(x,null,2),{status,headers:{...BASE,'Content-Type':'application/json; charset=utf-8',...extra}});

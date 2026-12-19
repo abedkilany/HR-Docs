@@ -80,7 +80,8 @@ only then does the separate **Approve account, folder, and start P07** action
 appear. Confirm the displayed storage email and quota before approving it.
 That account-confirmation event stores only the Drive account identifier and
 plan hash; it does not create folders or upload data. Same-origin form posts
-accept a normalized matching `Origin`, or, if the browser omits it, the pair
-`Sec-Fetch-Site: same-origin` and `Sec-Fetch-Mode: navigate`. Rejected attempts
-log only the path, method, origin host, and fetch metadata. Production and
-original files must remain unchanged.
+accept a normalized matching `Origin`, or the pair `Sec-Fetch-Site: same-origin`
+and `Sec-Fetch-Mode: navigate` when the browser omits or sends an opaque,
+unparseable `Origin`. A valid Origin for another host is always rejected.
+Rejected attempts log only the path, method, origin parse state/host, and fetch
+metadata. Production and original files must remain unchanged.

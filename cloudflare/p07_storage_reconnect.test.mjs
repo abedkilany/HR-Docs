@@ -11,6 +11,8 @@ const oauthEnv={GOOGLE_CLIENT_ID:'client-id',GOOGLE_CLIENT_SECRET:'client-secret
 test('P07 form origin accepts normalized same-origin and Fetch Metadata, rejects cross-site',()=>{
  assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:ORIGIN+'/'}}),'/staff/p07/drive'),true);
  assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{'Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),true);
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive/account-confirm',{method:'POST',headers:{Origin:'null','Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive/account-confirm'),true);
+ assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive/account-confirm',{method:'POST',headers:{Origin:'null','Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive/account-confirm'),false);
  assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{Origin:'https://attacker.invalid','Sec-Fetch-Site':'same-origin','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),false);
  assert.equal(p07MutationOriginAllowed(new Request(ORIGIN+'/staff/p07/drive',{method:'POST',headers:{'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate'}}),'/staff/p07/drive'),false);
 });
