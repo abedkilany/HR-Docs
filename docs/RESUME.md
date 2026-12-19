@@ -85,3 +85,10 @@ and `Sec-Fetch-Mode: navigate` when the browser omits or sends an opaque,
 unparseable `Origin`. A valid Origin for another host is always rejected.
 Rejected attempts log only the path, method, origin parse state/host, and fetch
 metadata. Production and original files must remain unchanged.
+
+On 2026-12-19 an approval was recorded against a storage account the owner
+identified as personal, so P07 was paused before any destination ID was
+reserved. No source files were copied or verified. The approval and account
+confirmation are retained as revoked audit records; the empty destination
+folder remains in Drive but is detached from the active P07 scope. Reconnect
+with the correct storage account before confirming P07 again.

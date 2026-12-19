@@ -50,12 +50,13 @@ test('owner Drive reconnect forces account selection and is blocked after P07 st
 
 function storageHarness(){
  const rows=new Map([['root-v1','old-account-root']]);
- const audits={account:null,approval:null};
+ const audits={account:null,approval:null,revokedAccount:null};
  const db={prepare(sql){let args=[];return {bind(...values){args=values;return this},async first(){
   if(sql.includes('p07_trial_release'))return {files:414,verified:405,blocked:9};
   if(sql.includes('count(*) AS n'))return {n:347,total:5_000_000};
   if(sql.includes('SELECT drive_id FROM hr_attachment_folders')){const id=rows.get(args[0]);return id?{drive_id:id}:null}
   if(sql.includes("id='p07-drive-account-confirm-v1'"))return audits.account;
+  if(sql.includes("id='p07-drive-account-confirm-revoked-v1'"))return audits.revokedAccount;
   if(sql.includes("id='p07-drive-approval-v1'"))return audits.approval;
   if(sql.includes('SELECT state,folder_id FROM p07_drive_run'))return {state:'awaiting_owner',folder_id:null};
   if(sql.includes('SELECT id FROM hr_audit_events'))return null;
@@ -100,6 +101,16 @@ test('owner account confirmation records only the selected account and unlocks e
  const html=await response.text();
  assert.match(html,/إنشاء مجلد تخزين فارغ لهذا الحساب/);
  assert.doesNotMatch(html,/اعتماد الحساب والمجلد وبدء P07/);
+});
+
+test('revoked Drive account cannot be confirmed again',async()=>{
+ const {db,audits}=storageHarness(),fetchImpl=driveFetch();
+ audits.revokedAccount={detail_json:JSON.stringify({account:'new-account',plan:PLAN})};
+ const request=new Request(ORIGIN+'/staff/p07/drive/account-confirm',{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/x-www-form-urlencoded'},body:'confirmAccount=yes&plan='+PLAN});
+ const response=await driveAccountConfirmApi(request,{DB:db},{fetchImpl,authenticate:async()=>actor,getToken:async()=>'private-token'});
+ assert.equal(response.status,409);
+ assert.equal((await response.json()).error,'DRIVE_ACCOUNT_REAUTH_REQUIRED');
+ assert.equal(audits.account,null);
 });
 
 test('P07 start stays blocked until the owner confirms the Drive account',async()=>{
