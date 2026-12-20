@@ -1,5 +1,5 @@
 # Optional developer test: Python Playwright + Chromium, synthetic data only. Not required on owner PC.
-import json, os, subprocess, tempfile
+import json, subprocess, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parent
@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as d:
     try:
         url=p.stdout.readline().strip(); assert url.startswith('http://127.0.0.1:')
         with sync_playwright() as pw:
-            browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'),args=['--no-sandbox'])
+            browser=pw.chromium.launch(args=['--no-sandbox'])
             page=browser.new_page(); errors=[]; outside=[]
             page.on('pageerror',lambda err:errors.append(str(err)))
             page.on('request',lambda req: outside.append(req.url) if not req.url.startswith(url) else None)
