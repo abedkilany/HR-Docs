@@ -15,11 +15,11 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url); page.locator('#view h2').first.wait_for(); assert page.locator('html').get_attribute('dir')=='rtl'
             page.locator('#language').click(); assert page.locator('html').get_attribute('dir')=='ltr'
             assert 'Synthetic <img src=x>' in page.locator('#view').inner_text(); assert page.locator('img').count()==0
-            selects=page.locator('#view select');assert selects.count()>=1;selects.nth(0).select_option('propose_link');page.locator('#save').click();page.wait_for_function("document.querySelector('#status').textContent.includes('DECISION_REASON_REQUIRED')")
+            selects=page.locator('#view select');assert selects.count()>=1;selects.nth(0).select_option('propose_link');page.locator('#save').click();page.locator('#status').filter(has_text='DECISION_REASON_REQUIRED').wait_for()
             assert not list(Path(d).iterdir());selects=page.locator('#view select');assert selects.count()>=2;selects.nth(1).select_option(index=1);page.locator('#view textarea').nth(0).fill('Synthetic reviewed')
             page.locator('#mappingTab').click();selects=page.locator('#view select');assert selects.count()>=1;selects.nth(0).select_option(index=1);assert selects.nth(0).locator('option').count()==2;page.locator('#view textarea').nth(0).fill('Synthetic mapping')
             page.locator('#otherTab').click();assert 'Unresolved exception categories' in page.locator('#view').inner_text()
-            page.locator('#save').click();page.wait_for_function("document.querySelector('#status').textContent.includes('BLOCKED_NO_IMPORT')")
+            page.locator('#save').click();page.locator('#status').filter(has_text='BLOCKED_NO_IMPORT').wait_for()
             out=list(Path(d).iterdir());assert len(out)==1; summary=json.loads((out[0]/'summary.json').read_text());assert summary['unresolvedExcel']==0 and summary['unmappedGroups']==0 and not summary['ownerApprovalVerified']
             assert not errors,errors;assert not outside,outside;browser.close()
         print('PASS: Chromium UI Arabic/English, literal text safety, invalid decision rejection, candidate comparison, enabled job mapping, exceptions tab and local save; no external requests.')
