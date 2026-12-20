@@ -1,0 +1,38 @@
+name: P08 baseline tests
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+jobs:
+  backend:
+    if: ${{ github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Backend and migration synthetic tests
+        run: node --test test_*.mjs cloudflare/*.test.mjs migration/*.test.mjs
+  flutter:
+    if: ${{ github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [web, windows]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+      - name: Analyze, test and build without deployment
+        shell: pwsh
+        run: ./Build_P06.ps1 -Platform ${{ matrix.platform }}
