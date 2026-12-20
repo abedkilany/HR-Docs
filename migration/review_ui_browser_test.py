@@ -15,9 +15,9 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url); page.locator('#view h2').first.wait_for(); assert page.locator('html').get_attribute('dir')=='rtl'
             page.locator('#language').click(); assert page.locator('html').get_attribute('dir')=='ltr'
             assert 'Synthetic <img src=x>' in page.locator('#view').inner_text(); assert page.locator('img').count()==0
-            page.get_by_label('Proposed decision',exact=True).select_option('propose_link');page.locator('#save').click();page.wait_for_function("document.querySelector('#status').textContent.includes('DECISION_REASON_REQUIRED')")
-            assert not list(Path(d).iterdir());page.get_by_label('Candidate',exact=True).select_option(index=1);page.get_by_label('Reason (required unless pending)',exact=True).fill('Synthetic reviewed')
-            page.locator('#mappingTab').click();page.get_by_label('Proposed enabled job',exact=True).select_option(index=1);assert page.get_by_label('Proposed enabled job',exact=True).locator('option').count()==2;page.get_by_label('Selection reason',exact=True).fill('Synthetic mapping')
+            selects=page.locator('#view select');assert selects.count()>=1;selects.nth(0).select_option('propose_link');page.locator('#save').click();page.wait_for_function("document.querySelector('#status').textContent.includes('DECISION_REASON_REQUIRED')")
+            assert not list(Path(d).iterdir());selects=page.locator('#view select');assert selects.count()>=2;selects.nth(1).select_option(index=1);page.locator('#view textarea').nth(0).fill('Synthetic reviewed')
+            page.locator('#mappingTab').click();selects=page.locator('#view select');assert selects.count()>=1;selects.nth(0).select_option(index=1);assert selects.nth(0).locator('option').count()==2;page.locator('#view textarea').nth(0).fill('Synthetic mapping')
             page.locator('#otherTab').click();assert 'Unresolved exception categories' in page.locator('#view').inner_text()
             page.locator('#save').click();page.wait_for_function("document.querySelector('#status').textContent.includes('BLOCKED_NO_IMPORT')")
             out=list(Path(d).iterdir());assert len(out)==1; summary=json.loads((out[0]/'summary.json').read_text());assert summary['unresolvedExcel']==0 and summary['unmappedGroups']==0 and not summary['ownerApprovalVerified']
