@@ -17,7 +17,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
-      issues: write
       pull-requests: read
     env:
       BRANCH: p07/owner-mapping-verification
@@ -25,7 +24,7 @@ jobs:
       EXPECTED_MERGE: 0d119826e402e5447eb4e9513aff36de98f7320e
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Verify merged PR and exact branch head
+      - name: Verify merged PR and delete only the approved ref
         run: |
           set -euo pipefail
           pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/1")"
@@ -37,18 +36,28 @@ jobs:
             '.merged == true and .base.ref == "main" and .base.repo.full_name == $repo and .head.ref == $branch and .head.sha == $head and .head.repo.full_name == $repo and .merge_commit_sha == $merge' \
             <<< "$pr" >/dev/null
 
-          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH")"
-          jq -e --arg head "$EXPECTED_HEAD" '.object.sha == $head' <<< "$ref" >/dev/null
-
-      - name: Delete the merged branch
-        run: |
-          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
-
-      - name: Verify deletion and report
-        run: |
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
-            echo "The branch still exists after deletion." >&2
+          branches="$(gh api "repos/$GITHUB_REPOSITORY/branches?per_page=100")"
+          ref="$(jq -c --arg branch "$BRANCH" '[.[] | select(.name == $branch)]' <<< "$branches")"
+          count="$(jq 'length' <<< "$ref")"
+          if [[ "$count" == "0" ]]; then
+            echo "The approved branch is already absent."
+          elif [[ "$count" == "1" ]]; then
+            sha="$(jq -r '.[0].commit.sha' <<< "$ref")"
+            if [[ "$sha" != "$EXPECTED_HEAD" ]]; then
+              echo "The branch head changed. Refusing to delete it." >&2
+              exit 1
+            fi
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
+          else
+            echo "The branch lookup was ambiguous. Refusing to continue." >&2
             exit 1
           fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/1/comments" \
-            -f body="Workflow verified PR #1 is merged and deleted $BRANCH at the approved commit."
+
+      - name: Verify the branch is absent
+        run: |
+          set -euo pipefail
+          branches="$(gh api "repos/$GITHUB_REPOSITORY/branches?per_page=100")"
+          if jq -e --arg branch "$BRANCH" 'any(.[]; .name == $branch)' <<< "$branches" >/dev/null; then
+            echo "The branch still exists after the cleanup step." >&2
+            exit 1
+          fi
