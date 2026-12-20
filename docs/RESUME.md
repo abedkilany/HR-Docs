@@ -1,6 +1,6 @@
 # Current resumption point
 
-**As of 20 December 2026, P07 is complete on DEV. The next planned stage is P08, Final Tests and Recovery. P08 has not started.**
+**As of 20 December 2026, P07 is complete on DEV and P08 Final Tests and Recovery is closed within the owner-accepted synthetic test scope. P09 cutover still requires separate owner approval.**
 
 ## P07 completion
 
@@ -17,19 +17,11 @@ See [P07 DEV completion record](../evidence/P07_DEV_Completion_20261220.md).
 
 For binary copies, the deployed receipt check compared Drive metadata, file size, and Drive MD5. It did not download each destination again for a full byte-for-byte read-back comparison. Preserve this as a verification limitation for P08 assessment.
 
-## Next stage P08
+## P08 completion
 
-P08 is the final test and recovery stage from the [approved plan](../evidence/Original_Approved_Plan.md). Its acceptance gate calls for:
+See the [P08 final checkpoint](../evidence/P08_Final_Checkpoint_20261220.md) for the PASS results and accepted scope limitations. CI run 50615479712 passed backend tests, Flutter Web/Windows analysis/tests/builds, and Chromium browser checks on Linux and Windows. A synthetic isolated restore and a local adapter-level load probe also passed. The load probe is not a Cloudflare/D1 capacity benchmark, and binary Drive receipts were not verified by full destination re-download.
 
-1. Current Flutter analyzer and Windows/Web build checks.
-2. Unit, integration, and security tests, with real browser and Windows checks.
-3. A synthetic end-to-end recruitment workflow.
-4. Load and free-quota checks.
-5. A backup and restore drill against an isolated target.
-6. Review of the Drive receipt-verification limitation above.
-7. No unresolved critical or high-severity defects.
-
-Record every item as PASS, FAIL, or NOT RUN with evidence. Use synthetic data for testing. Keep Production and the legacy system untouched. Do not begin P09 cutover without separate owner approval.
+P09 cutover still requires separate owner approval. Keep Production and the legacy system untouched until that approval and the cutover plan are in place.
 
 ## Repository and private materials
 
