@@ -1,12 +1,14 @@
 name: P08 baseline tests
 on:
+  push:
+    branches: [main]
   issue_comment:
     types: [created]
 permissions:
   contents: read
 jobs:
   backend:
-    if: ${{ github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline' }}
+    if: ${{ github.event_name == 'push' || (github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -19,7 +21,7 @@ jobs:
       - name: Backend and migration synthetic tests
         run: node --test test_*.mjs cloudflare/*.test.mjs migration/*.test.mjs
   flutter:
-    if: ${{ github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline' }}
+    if: ${{ github.event_name == 'push' || (github.event.issue.number == 1 && github.event.comment.user.login == 'abedkilany' && github.event.comment.body == '/p08-baseline') }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:

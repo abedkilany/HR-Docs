@@ -19,7 +19,7 @@ test('P07 form origin accepts normalized same-origin and Fetch Metadata, rejects
 
 function reconnectDb(state='awaiting_owner'){
  let batches=0;
- return {get batches(){return batches},prepare(sql){let args=[];return {sql,bind(...values){args=values;return this},async first(){if(sql.includes('SELECT state,folder_id FROM p07_drive_run'))return {state,folder_id:null};if(sql.includes("SELECT id FROM hr_audit_events"))return null;throw Error('unexpected query')},args}},async batch(statements){batches++;return statements}};
+ return {get batches(){return batches},prepare(sql){let args=[];return {sql,bind(...values){args=values;return this},async first(){if(sql.includes('SELECT state,folder_id,error_code,plan_sha256 FROM p07_drive_run'))return {state,folder_id:null,error_code:null,plan_sha256:'c'.repeat(64)};if(sql.includes("SELECT detail_json FROM hr_audit_events WHERE id='p07-drive-approval-v1'"))return null;throw Error('unexpected query')},args}},async batch(statements){batches++;return statements}};
 }
 
 test('owner Drive reconnect forces account selection and is blocked after P07 starts',async()=>{
@@ -35,7 +35,7 @@ test('owner Drive reconnect forces account selection and is blocked after P07 st
  const location=new URL(link[1].replace(/&amp;/g,'&'));
  assert.equal(location.origin,'https://accounts.google.com');
  assert.equal(location.searchParams.get('prompt'),'select_account consent');
- assert.equal(location.searchParams.get('scope'),'https://www.googleapis.com/auth/drive.file');
+ assert.equal(location.searchParams.get('scope'),'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly');
  assert.equal(db.batches,1);
  assert.match(response.headers.get('set-cookie'),/__Host-p01return=/);
 
@@ -63,8 +63,8 @@ function storageHarness(){
   if(sql.includes("id='p07-drive-account-confirm-v1'"))return audits.account;
   if(sql.includes("id='p07-drive-account-confirm-revoked-v1'"))return audits.revokedAccount;
   if(sql.includes("id='p07-drive-approval-v1'"))return audits.approval;
-  if(sql.includes('SELECT state,folder_id FROM p07_drive_run'))return {state:'awaiting_owner',folder_id:null};
-  if(sql.includes('SELECT id FROM hr_audit_events'))return null;
+  if(sql.includes('SELECT state,folder_id FROM p07_drive_run'))return {state:'awaiting_owner',folder_id:null};if(sql.includes('SELECT state,folder_id,error_code,plan_sha256 FROM p07_drive_run'))return {state:'awaiting_owner',folder_id:null,error_code:null,plan_sha256:'c'.repeat(64)};if(sql.includes('SELECT state,error_code FROM p07_drive_run'))return {state:'awaiting_owner',error_code:null};if(sql.includes("SELECT id FROM hr_audit_events"))return null;
+  if(sql.includes("SELECT detail_json FROM hr_audit_events WHERE id='p07-drive-approval-v1'"))return null;
   throw Error('unexpected query: '+sql)
  },async run(){if(sql.includes("VALUES('p07-drive-account-confirm-v1'")){audits.account={detail_json:args[4]};return {meta:{changes:1}}}return {meta:{changes:1}}}}},async batch(){return []}};
  return {db,rows,audits};
