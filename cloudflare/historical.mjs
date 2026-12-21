@@ -42,21 +42,27 @@ async function readiness(db){
  return true;
 }
 // Migration-first DEV archive, read-only. Never exposes raw payloads or source Drive IDs.
-async function trialReview(db,list,p,search,id){
+async function trialReview(db,list,p,search,id,onPhase=()=>{}){
+ onPhase('trial_schema');
  const tables=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'p07_trial_*' ORDER BY name").all()).results;
  if(!tables.length)return {found:false};
  if(JSON.stringify(tables.map(t=>t.name))!==JSON.stringify(['p07_trial_chunks','p07_trial_files','p07_trial_records','p07_trial_release','p07_trial_sections']))throw Error('TRIAL_SCHEMA_MISMATCH');
+ onPhase('trial_release');
  const release=await db.prepare(`SELECT mode,active,tombstones,files,verified,blocked,chunk_count FROM p07_trial_release WHERE id=1`).first();
  const counts=await db.prepare(`SELECT (SELECT COUNT(*) FROM p07_trial_records WHERE deleted=0) AS active,(SELECT COUNT(*) FROM p07_trial_records WHERE deleted=1) AS tombstones,(SELECT COUNT(*) FROM p07_trial_files) AS files,(SELECT COUNT(*) FROM p07_trial_files WHERE verified=1) AS verified,(SELECT COUNT(*) FROM p07_trial_files WHERE verified=0) AS blocked,(SELECT COUNT(*) FROM p07_trial_chunks) AS chunk_count,(SELECT COUNT(*) FROM p07_trial_sections) AS sections`).first();
  if(!release||release.mode!=='DEV_ARCHIVE_ONLY'||counts.sections!==5||['active','tombstones','files','verified','blocked','chunk_count'].some(k=>release[k]!==counts[k]))throw Error('TRIAL_INCOMPLETE');
+ onPhase('classification_summary');
  const categories=await classificationSummary(db);
+ onPhase('activation_state');
  const activation=await db.prepare('SELECT state,activated_records,historical_records FROM p07_activation_state WHERE id=1').first();
  if(activation?.state==='complete'){
   if(activation.activated_records!==464||activation.historical_records!==10)throw Error('P07_ACTIVATION_COUNTS');
+  onPhase('active_projection');
   const activeProjection='id,source_key,source_label,family_key,original_job,original_status_json,status,full_name,phone,email,(SELECT COUNT(*) FROM p07_operational_attachments a WHERE a.application_id=p07_operational_applications.id) AS attachments,(SELECT COUNT(*) FROM p07_drive_plan f WHERE f.record_id=p07_operational_applications.id AND f.state IN (\'pending\',\'reserved\')) AS pending_attachments';
   const activeRow=r=>({id:r.id,source:r.source_label,family:{key:r.family_key,...groups[r.family_key]},original_job:r.original_job,original_status:JSON.parse(r.original_status_json),proposed_status:null,disposition:'active',status:r.status,created_at_ms:null,updated_at_ms:null,full_name:r.full_name,phone:r.phone,email:r.email,pending_attachments:r.pending_attachments,attachments:r.attachments});
-  const activeRows=(await db.prepare(`SELECT ${activeProjection} FROM p07_operational_applications ORDER BY id`).all()).results.map(activeRow),activeIds=new Set(activeRows.map(r=>r.id));
+  const activeRows=(await db.prepare(`SELECT ${activeProjection} FROM p07_operational_applications ORDER BY id`).all()).results.map(activeRow),activeIds=new Set(activeRows.map(r=>r.id));onPhase('historical_exceptions');
   const historicalRows=(await db.prepare('SELECT id,source_key,original_job,original_status_json,full_name,phone,email,pending_attachments FROM p07_trial_records WHERE deleted=0 ORDER BY id').all()).results.filter(r=>!activeIds.has(r.id)).map(r=>{const status=JSON.parse(r.original_status_json),invalidContact=typeof r.full_name!=='string'||r.full_name.trim().length<1||r.full_name.trim().length>160||typeof r.phone!=='string'||r.phone.length<3||r.phone.length>40||typeof r.email!=='string'||r.email.length>254;return {id:r.id,source:'legacy:'+r.source_key.split(':')[0],family:classifyJobLabel(r.original_job),original_job:r.original_job,original_status:status,proposed_status:null,disposition:'historical_only',status:null,exception_reason:invalidContact?'invalid_required_contact':'unsupported_status',created_at_ms:null,updated_at_ms:null,full_name:r.full_name,phone:r.phone,email:r.email,pending_attachments:r.pending_attachments,attachments:0}});
+  onPhase('operational_coverage');
   const allRows=[...activeRows,...historicalRows].sort((a,b)=>a.id.localeCompare(b.id));if(allRows.length!==474||activeRows.length!==464||historicalRows.length!==10)throw Error('P07_OPERATIONAL_COVERAGE');
   if(list){const filtered=allRows.filter(r=>!search||r.full_name.toLowerCase().includes(search.toLowerCase())||r.original_job.toLowerCase().includes(search.toLowerCase())),items=filtered.slice((p-1)*50,p*50+1);return {found:true,result:{status:'PASS',ready:true,items:items.slice(0,50),page:p,has_more:items.length>50,mode:'P07_OPERATIONAL',categories,activated:464,historical_only:10}};}
   const row=allRows.find(r=>r.id===id);return {found:true,result:row?{status:'PASS',mode:'P07_OPERATIONAL',record:row}:null};
@@ -79,7 +85,7 @@ export async function historicalApi(req,env,backend,ctx){
   const p=Number(u.searchParams.get('page')??1),search=u.searchParams.get('q')??'',id=u.searchParams.get('id');
   if(excel?u.searchParams.size!==0:list?(!Number.isSafeInteger(p)||p<1||p>10000||search.length>160):!(/^[a-f0-9]{64}$/.test(id??'')))return reply({status:'FAIL',error:'INVALID_QUERY'},400);
   const db=env.DB;let result;phase='readiness';const ready=await readiness(db);
-  if(!ready){phase='trial_review';const t=await trialReview(db,list,p,search,id);result=t.found?t.result:list?{status:'PASS',ready:false,items:[],page:p,has_more:false,mode:'REVIEW_ONLY'}:null;}
+  if(!ready){phase='trial_review';const t=await trialReview(db,list,p,search,id,next=>phase=next);result=t.found?t.result:list?{status:'PASS',ready:false,items:[],page:p,has_more:false,mode:'REVIEW_ONLY'}:null;}
   else if(list){phase='runtime_list';const data=(await db.prepare(`SELECT ${fields}${joins} WHERE ${eligible} AND (?='' OR instr(lower(COALESCE(json_extract(u.payload_json,'$.proposal.full_name'),'')),lower(?))>0) ORDER BY r.created_at_ms DESC,r.id LIMIT 51 OFFSET ?`).bind(search,search,(p-1)*50).all()).results;result={status:'PASS',ready:true,items:data.slice(0,50).map(safeRow),page:p,has_more:data.length>50,mode:'REVIEW_ONLY'};}
   else{phase='runtime_detail';const row=await db.prepare(`SELECT ${fields},json_extract(u.payload_json,'$.proposal.phone') AS phone,json_extract(u.payload_json,'$.proposal.email') AS email,json_extract(u.payload_json,'$.proposal.notes') AS notes,json_extract(u.payload_json,'$.proposal.rating') AS rating${joins} WHERE ${eligible} AND r.id=?`).bind(id).first();if(row)result={status:'PASS',mode:'REVIEW_ONLY',record:{...safeRow(row),phone:row.phone,email:row.email,notes:row.notes,rating:row.rating}};}
   phase='owner_recheck';const again=await me();if(again.status!==200)return reply({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);const current=await again.json();if(current.status!=='PASS'||current.role!=='owner')return reply({status:'FAIL',error:'OWNER_REQUIRED'},403);
