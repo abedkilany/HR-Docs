@@ -93,7 +93,9 @@ export async function historicalApi(req,env,backend,ctx){
  }catch(error){
   const message=typeof error?.message==='string'?error.message:'';
   const code=/^[A-Z0-9_]{1,64}$/.test(message)?message:error?.name==='SyntaxError'?'HISTORY_JSON_INVALID':'HISTORY_UNCLASSIFIED';
-  console.error('HISTORY_READ_FAILURE',JSON.stringify({phase,code}));
+  const name=typeof error?.name==='string'&&/^[A-Za-z]{1,32}$/.test(error.name)?error.name:'Unknown';
+  const detail=/^[A-Za-z0-9_.:()' -]{1,160}$/.test(message)?message:'REDACTED';
+  console.error('HISTORY_READ_FAILURE',JSON.stringify({phase,code,name,detail}));
   return reply({status:'FAIL',error:code},503);
  }
 }
