@@ -70,6 +70,7 @@ export async function historicalApi(req,env,backend,ctx){
  if(req.method!=='GET')return reply({status:'FAIL',error:'METHOD_NOT_ALLOWED'},405);
  const u=new URL(req.url),excel=u.pathname==='/api/v1/history/excel',list=u.pathname==='/api/v1/history/records';
  const me=()=>backend.fetch(new Request(new URL('/api/v1/me',u.origin),{headers:req.headers}),env,ctx);
+ let phase='owner_auth';
  try{
   const auth=await me();if(auth.status!==200)return reply({status:'FAIL',error:auth.status===401?'SIGN_IN_REQUIRED':'HISTORY_UNAVAILABLE'},auth.status===401?401:503);
   const a=await auth.json();if(a.status!=='PASS'||a.role!=='owner')return reply({status:'FAIL',error:'OWNER_REQUIRED'},403);
@@ -77,11 +78,16 @@ export async function historicalApi(req,env,backend,ctx){
   if(excel){const db=env.DB,t=await trialExcel(db),again=await me();if(again.status!==200)return reply({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);const current=await again.json();if(current.status!=='PASS'||current.role!=='owner')return reply({status:'FAIL',error:'OWNER_REQUIRED'},403);return reply({status:'PASS',ready:true,mode:'REVIEW_ONLY',count:t.length,items:t});}
   const p=Number(u.searchParams.get('page')??1),search=u.searchParams.get('q')??'',id=u.searchParams.get('id');
   if(excel?u.searchParams.size!==0:list?(!Number.isSafeInteger(p)||p<1||p>10000||search.length>160):!(/^[a-f0-9]{64}$/.test(id??'')))return reply({status:'FAIL',error:'INVALID_QUERY'},400);
-  const db=env.DB;let result;
-  if(!await readiness(db)){const t=await trialReview(db,list,p,search,id);result=t.found?t.result:list?{status:'PASS',ready:false,items:[],page:p,has_more:false,mode:'REVIEW_ONLY'}:null;}
-  else if(list){const data=(await db.prepare(`SELECT ${fields}${joins} WHERE ${eligible} AND (?='' OR instr(lower(COALESCE(json_extract(u.payload_json,'$.proposal.full_name'),'')),lower(?))>0) ORDER BY r.created_at_ms DESC,r.id LIMIT 51 OFFSET ?`).bind(search,search,(p-1)*50).all()).results;result={status:'PASS',ready:true,items:data.slice(0,50).map(safeRow),page:p,has_more:data.length>50,mode:'REVIEW_ONLY'};}
-  else{const row=await db.prepare(`SELECT ${fields},json_extract(u.payload_json,'$.proposal.phone') AS phone,json_extract(u.payload_json,'$.proposal.email') AS email,json_extract(u.payload_json,'$.proposal.notes') AS notes,json_extract(u.payload_json,'$.proposal.rating') AS rating${joins} WHERE ${eligible} AND r.id=?`).bind(id).first();if(row)result={status:'PASS',mode:'REVIEW_ONLY',record:{...safeRow(row),phone:row.phone,email:row.email,notes:row.notes,rating:row.rating}};}
-  const again=await me();if(again.status!==200)return reply({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);const current=await again.json();if(current.status!=='PASS'||current.role!=='owner')return reply({status:'FAIL',error:'OWNER_REQUIRED'},403);
+  const db=env.DB;let result;phase='readiness';const ready=await readiness(db);
+  if(!ready){phase='trial_review';const t=await trialReview(db,list,p,search,id);result=t.found?t.result:list?{status:'PASS',ready:false,items:[],page:p,has_more:false,mode:'REVIEW_ONLY'}:null;}
+  else if(list){phase='runtime_list';const data=(await db.prepare(`SELECT ${fields}${joins} WHERE ${eligible} AND (?='' OR instr(lower(COALESCE(json_extract(u.payload_json,'$.proposal.full_name'),'')),lower(?))>0) ORDER BY r.created_at_ms DESC,r.id LIMIT 51 OFFSET ?`).bind(search,search,(p-1)*50).all()).results;result={status:'PASS',ready:true,items:data.slice(0,50).map(safeRow),page:p,has_more:data.length>50,mode:'REVIEW_ONLY'};}
+  else{phase='runtime_detail';const row=await db.prepare(`SELECT ${fields},json_extract(u.payload_json,'$.proposal.phone') AS phone,json_extract(u.payload_json,'$.proposal.email') AS email,json_extract(u.payload_json,'$.proposal.notes') AS notes,json_extract(u.payload_json,'$.proposal.rating') AS rating${joins} WHERE ${eligible} AND r.id=?`).bind(id).first();if(row)result={status:'PASS',mode:'REVIEW_ONLY',record:{...safeRow(row),phone:row.phone,email:row.email,notes:row.notes,rating:row.rating}};}
+  phase='owner_recheck';const again=await me();if(again.status!==200)return reply({status:'FAIL',error:'SIGN_IN_REQUIRED'},401);const current=await again.json();if(current.status!=='PASS'||current.role!=='owner')return reply({status:'FAIL',error:'OWNER_REQUIRED'},403);
   return result?reply(result):reply({status:'FAIL',error:'NOT_FOUND'},404);
- }catch{return reply({status:'FAIL',error:'HISTORY_UNAVAILABLE'},503);}
+ }catch(error){
+  const message=typeof error?.message==='string'?error.message:'';
+  const code=/^[A-Z0-9_]{1,64}$/.test(message)?message:error?.name==='SyntaxError'?'HISTORY_JSON_INVALID':'HISTORY_UNCLASSIFIED';
+  console.error('HISTORY_READ_FAILURE',JSON.stringify({phase,code}));
+  return reply({status:'FAIL',error:code},503);
+ }
 }

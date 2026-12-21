@@ -69,7 +69,15 @@ class HrApi {
   }
   Future<Json> _get(String path, [Map<String, String>? query]) async {
     final response = await _send('GET',path,query:query);
-    if (response.statusCode != 200) throw ApiError(response.statusCode == 401 ? 'SIGN_IN_REQUIRED' : 'REQUEST_FAILED', response.statusCode);
+    if (response.statusCode != 200) {
+      var code = response.statusCode == 401 ? 'SIGN_IN_REQUIRED' : 'REQUEST_FAILED';
+      try {
+        final body = jsonDecode(utf8.decode(response.bodyBytes));
+        final serverCode = body is Json ? body['error'] : null;
+        if (serverCode is String && RegExp(r'^[A-Z0-9_]{1,64}$').hasMatch(serverCode)) code = serverCode;
+      } catch (_) {}
+      throw ApiError(code, response.statusCode);
+    }
     final value = jsonDecode(utf8.decode(response.bodyBytes));
     if (value is! Json || value['status'] != 'PASS') throw const ApiError('INVALID_RESPONSE');
     return value;
