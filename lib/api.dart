@@ -94,6 +94,14 @@ class HrApi {
   Future<Json> historicalRecords(String query,int page) => _get('/api/v1/history/records', {'q':query,'page':'$page'});
   Future<Json> historicalRecord(String id) => _get('/api/v1/history/record', {'id':id});
   Future<Json> historicalExcel() => _get('/api/v1/history/excel');
+  Future<Json> restoreHistorical(List<Json> records) async {
+    if(records.isEmpty||records.length>20)throw const ApiError('INVALID_RESTORE_SELECTION');
+    final r=await _send('POST','/api/v1/history/restore',body:{'items':jsonEncode(records)});
+    final v=jsonDecode(utf8.decode(r.bodyBytes));
+    if(r.statusCode!=200)throw ApiError(v is Json&&v['error'] is String?v['error'] as String:'RESTORE_FAILED',r.statusCode);
+    if(v is! Json||v['status']!='PASS'||v['restored'] is! List||(v['restored'] as List).length!=records.length)throw const ApiError('RESTORE_NOT_CONFIRMED');
+    return v;
+  }
   Future<Json> audit(int page) => _get('/api/v1/audit', {'page':'$page'});
   Future<void> change(Json application, String action, Map<String,String> fields, String requestKey) async {
     final id=application['id']; final revision=application['revision'];

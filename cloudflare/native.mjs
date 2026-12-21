@@ -68,7 +68,7 @@ export async function nativeExchange(req,env){
  }catch{return fail('NATIVE_EXCHANGE_FAILED',503);}
 }
 const allowedGet=new Set([...adminGet,'/api/v1/me','/api/v1/departments','/api/v1/jobs','/api/v1/operations/applications','/api/v1/application','/api/v1/audit','/api/v1/attachments','/api/v1/attachment/content','/api/v1/history/records','/api/v1/history/record','/api/v1/history/excel']);
-const allowedPost=new Set([...adminPost,'/api/v1/application/change','/api/v1/application/create','/api/v1/attachment/upload','/api/v1/attachment/remove','/staff/logout']);
+const allowedPost=new Set([...adminPost,'/api/v1/application/change','/api/v1/application/create','/api/v1/history/restore','/api/v1/attachment/upload','/api/v1/attachment/remove','/staff/logout']);
 export function nativeTransport(req){
  if(!req.headers.has('Authorization'))return req;
  const auth=req.headers.get('Authorization')||'',token=auth.startsWith('Bearer ')?auth.slice(7):'';const path=new URL(req.url).pathname;

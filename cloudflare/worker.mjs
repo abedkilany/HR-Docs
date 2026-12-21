@@ -22,7 +22,7 @@ export default {
   const native=request.headers.has('Authorization');
   request=nativeTransport(request);
   if(!request)return new Response(JSON.stringify({status:'FAIL',error:'INVALID_NATIVE_REQUEST'}),{status:403,headers:{...headers(),'Content-Type':'application/json'}});
-  if(['/api/v1/history/records','/api/v1/history/record','/api/v1/history/excel'].includes(u.pathname))return historicalApi(request,env,backend,ctx);
+  if(['/api/v1/history/records','/api/v1/history/record','/api/v1/history/excel','/api/v1/history/restore'].includes(u.pathname))return historicalApi(request,env,backend,ctx);
   if(u.pathname==='/staff/p07/drive/run')return drivePipelineApi(request,env);
   if(u.pathname==='/staff/p07/drive/resume')return driveResumeApi(request,env);
   if(u.pathname==='/staff/p07/drive/runner.js')return driveRunnerScript(request,env);
