@@ -85,10 +85,18 @@ export class FormService {
     for (const q of publication.form.questions) if (q.type === 'attachment' && storedAnswers[q.id]?.id) storedAnswers[q.id] = driveByClientId.get(storedAnswers[q.id].id);
     submission.answers = storedAnswers;
     submission.attachments = attachments;
-    const result = { id: submission.id, reference: submission.reference, submitted_at: submission.submitted_at };
     await this.store.saveSubmission(submission);
+    const result = { id: submission.id, reference: submission.reference, submitted_at: submission.submitted_at };
     await this.store.completeRequest(request_key, { ...request, state: 'complete', result });
     return result;
   }
   async inbox() { return this.store.listSubmissions(); }
+  async markConverted(submissionId, applicantId) {
+    if (!UUID.test(submissionId ?? '') || !/^M-[0-9a-f-]{36}$/i.test(applicantId ?? '')) throw new HttpError(400, 'INVALID_CONVERSION');
+    const item = (await this.store.listSubmissions()).find(x => x.id === submissionId);
+    if (!item) throw new HttpError(404, 'SUBMISSION_NOT_FOUND');
+    if (item.converted_application_id && item.converted_application_id !== applicantId) throw new HttpError(409, 'SUBMISSION_ALREADY_CONVERTED');
+    if (!item.converted_application_id) { item.converted_application_id = applicantId; item.converted_at = new Date().toISOString(); await this.store.updateSubmission(item); }
+    return { submission_id: item.id, applicant_id: item.converted_application_id, converted_at: item.converted_at };
+  }
 }

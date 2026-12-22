@@ -47,6 +47,8 @@ export function createApp({ store, secret = process.env.HR_FORMS_HMAC_SECRET, no
       const publish = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/publish$/.exec(url.pathname);
       if (req.method === 'POST' && publish) return json(res, 200, { status: 'PASS', publication: await service.publish(publish[1], raw.active === true, principal) });
       if (req.method === 'GET' && url.pathname === '/api/staff/inbox') return json(res, 200, { status: 'PASS', items: await service.inbox() });
+      const converted = /^\/api\/staff\/submissions\/([0-9a-f-]{36})\/converted$/.exec(url.pathname);
+      if (req.method === 'POST' && converted) return json(res, 200, { status: 'PASS', conversion: await service.markConverted(converted[1], raw.applicant_id) });
       throw new HttpError(404, 'NOT_FOUND');
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 503, code = error instanceof HttpError ? error.code : 'STORAGE_UNAVAILABLE';

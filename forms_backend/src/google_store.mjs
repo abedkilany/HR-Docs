@@ -56,5 +56,6 @@ export class GoogleWorkspaceStore {
   }
   async saveSubmission(submission) { const rows = await this.rows('Submissions'); if (rows.slice(1).some(r => r[0] === submission.id)) return; await this.append('Submissions', [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); }
   async listSubmissions() { const rows = await this.rows('Submissions'); return rows.slice(1).filter(r => r[0]).map(r => JSON.parse(r[4])); }
+  async updateSubmission(submission) { const rows = await this.rows('Submissions'), i = rows.findIndex((r, n) => n > 0 && r[0] === submission.id); if (i < 0) throw new HttpError(503, 'SUBMISSION_RECORD_MISSING'); await this.replace('Submissions', i + 1, [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); }
   serialise(work) { const result = this.serial.then(work, work); this.serial = result.catch(() => {}); return result; }
 }

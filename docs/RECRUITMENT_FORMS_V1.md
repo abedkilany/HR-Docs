@@ -23,11 +23,12 @@ No Google Forms, applicant records, existing spreadsheets, Drive folders, deploy
 - Added same-origin public API forwarding and authenticated HMAC-signed staff forwarding in the V0.4.3 Worker. Existing staff access is inherited from the current Worker identity check for users authorized on both existing HR Sheets; no narrower role model exists in V0.4.3.
 - Added bounded JSON/file input, PDF/JPEG/PNG signature checks, per-process rate limiting, and Drive content keys for retry recovery.
 - Added durable request receipts and Drive content keys for replay recovery. Submission work is serialized in the single-process service. Horizontal scaling is explicitly unsupported in this prototype.
-- Submission records retain the form-version snapshot. Inbox attachments point to their Drive file IDs. Conversion into the existing V0.4.3 applicant journal is not implemented yet.
+- Added automatic inbox polling every 30 seconds while the HR Forms page is open. In an authenticated, synchronized HR session, each unconverted submission is written through the existing append-only Google Sheets journal. The deterministic applicant ID `M-<submission UUID>` makes retries converge on one applicant. The submission is marked converted in the Forms spreadsheet only after the existing HR store confirms the journal event was accepted by Google Sheets; conflicts or unconfirmed writes remain retryable.
+- Submission records retain the form-version snapshot. Inbox attachments point to Drive file IDs; CV-labelled uploads are also recorded in the existing CV links field, and all answers are retained in the original answers view.
 
 ## Verification
 
-- `forms_backend`: `npm test` — 8/8 passed, including form independence, version snapshots, conditional answers, copy IDs, upload validation, attachment mapping, replay idempotency, concurrent retry serialization, and signed staff calls.
+- `forms_backend`: `npm test` — 9/9 passed, including form independence, version snapshots, conditional answers, copy IDs, upload validation, attachment mapping, replay idempotency, concurrent retry serialization, and signed staff calls.
 - `v0.4.3/cloudflare/worker.test.mjs` — 37/37 passed, including public origin protection and staff proxy HMAC checks.
 - V0.4.3 copied source: `flutter test --no-pub --timeout 2m test/model_test.dart test/audit_test.dart test/trash_test.dart test/interaction_test.dart test/web_preview_test.dart` — 24 passed.
 - Full `flutter test` — failed only the existing Windows Credential Manager round-trip because the native vault has not been built in this source-only checkout (`Build the native vault with Build_Windows.ps1 before running this test`). No Windows build was run.
@@ -37,10 +38,9 @@ No Google Forms, applicant records, existing spreadsheets, Drive folders, deploy
 
 ## Remaining work and prerequisites
 
-1. Implement the adapter that converts an inbox submission into the existing V0.4.3 applicant model and append-only journal, without editing the legacy Google Forms response sheet.
-2. Provision the Oracle hostname, TLS/reverse proxy, secret manager, a new `Ali Baba HR/Applicants` folder, a new spreadsheet under `Ali Baba HR/Database` with `Forms`, `Versions`, `Requests`, `Submissions` tabs, and one HMAC secret shared only between Worker and Oracle.
-3. Confirm the new Drive folders are separate from Old Data and all five excluded files before sharing service-account permissions.
-4. Configure the deployed V0.4.3 Worker with the Oracle origin and HMAC secret, and enforce the approved staff access policy. No public browser receives the key.
-5. Run browser and end-to-end checks against synthetic records and an owner-provided empty test folder. Current source builds locally but is not ready for live user trial or production.
+1. Provision the Oracle hostname, TLS/reverse proxy, secret manager, a new `Ali Baba HR/Applicants` folder, a new spreadsheet under `Ali Baba HR/Database` with `Forms`, `Versions`, `Requests`, `Submissions` tabs, and one HMAC secret shared only between Worker and Oracle.
+2. Confirm the new Drive folders are separate from Old Data and all five excluded files before sharing service-account permissions.
+3. Configure the deployed V0.4.3 Worker with the Oracle origin and HMAC secret, and enforce the approved staff access policy. No public browser receives the key.
+4. Run browser and end-to-end checks against synthetic records and an owner-provided empty test folder. Current source builds locally but is not ready for live user trial or production.
 
 See `forms_backend/README.md` for environment configuration and routes. No credential, folder ID, or spreadsheet ID is present in this repository.

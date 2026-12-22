@@ -17,6 +17,7 @@ class MemoryStore {
   async upload(folder, file, index) { const found = this.uploads.find(x => x.folder === folder && x.index === index); if (found) return found; const result = { id: id(), name: file.name }; this.uploads.push({ ...result, folder, index }); return result; }
   async saveSubmission(value) { if (!this.submissions.some(x => x.id === value.id)) this.submissions.push(structuredClone(value)); }
   async listSubmissions() { return this.submissions; }
+  async updateSubmission(value) { const i = this.submissions.findIndex(x => x.id === value.id); if (i < 0) throw new Error('missing'); this.submissions[i] = structuredClone(value); }
 }
 function form(title) { const q1 = id(), q2 = id(), cashier = id(), other = id(); return { id: id(), title_en: title, title_ar: title, questions: [{ id: q1, type: 'choice', label_en: 'Role', label_ar: 'الدور', required: true, options: [{ id: cashier, en: 'Cashier', ar: 'كاشير' }, { id: other, en: 'Other', ar: 'أخرى' }] }, { id: q2, type: 'text', label_en: 'Other role', label_ar: 'دور آخر', required: true, condition: { question_id: q1, equals: other } }] }; }
 test('validates condition visibility and keeps hidden answers out', () => { const f = form('A'); assert.doesNotThrow(() => validateForm(f)); assert.throws(() => validateAnswers(f, { [f.questions[0].id]: f.questions[0].options[0].id, [f.questions[1].id]: 'x' }), e => e instanceof HttpError && e.code === 'HIDDEN_ANSWER'); assert.throws(() => validateAnswers(f, {}), /REQUIRED_ANSWER/); });
@@ -33,4 +34,11 @@ test('stores the versioned form snapshot and maps attachment answers to Drive fi
   await service.submit(f.id, publication.version_id, { request_key: id(), language: 'ar', answers: { [questionId]: { id: uploadId } }, files: [{ id: uploadId, question_id: questionId, name: 'cv.pdf', mime: 'application/pdf', data: pdf }] });
   assert.equal(store.submissions.length, 1); assert.equal(store.submissions[0].form.title_en, 'CV form');
   assert.equal(store.submissions[0].answers[questionId].id, store.uploads[0].id); assert.equal(store.submissions[0].attachments[0].question_id, questionId);
+});
+test('conversion receipts are durable and idempotent for the deterministic HR applicant ID', async () => {
+  const store = new MemoryStore(), service = new FormService(store), submission = { id: id(), reference: 'HR-2026-ABC12345' };
+  store.submissions.push(structuredClone(submission));
+  const applicant = `M-${submission.id}`, first = await service.markConverted(submission.id, applicant), second = await service.markConverted(submission.id, applicant);
+  assert.equal(first.applicant_id, applicant); assert.equal(second.applicant_id, applicant); assert.equal(store.submissions.length, 1); assert.ok(store.submissions[0].converted_at);
+  await assert.rejects(service.markConverted(submission.id, `M-${id()}`), e => e instanceof HttpError && e.code === 'SUBMISSION_ALREADY_CONVERTED');
 });

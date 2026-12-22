@@ -1,13 +1,18 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 import 'forms_api.dart';
 import 'model.dart';
+import 'store.dart';
+import 'profile.dart';
 
 class FormsAdminPage extends StatefulWidget {
-  const FormsAdminPage({super.key, required this.ar});
+  const FormsAdminPage({super.key, required this.ar, required this.store});
+  final WorkspaceStore store;
   final bool ar;
   @override
   State<FormsAdminPage> createState() => _FormsAdminPageState();
@@ -16,6 +21,9 @@ class FormsAdminPage extends StatefulWidget {
 class _FormsAdminPageState extends State<FormsAdminPage> {
   final api = FormsApi();
   List<Record> forms = [], inbox = [];
+  final converting = <String>{};
+  bool _storeReady = false;
+  Timer? refreshTimer;
   bool busy = false;
   String error = '';
   bool get ar => widget.ar;
@@ -23,27 +31,40 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   @override
   void initState() {
     super.initState();
+    _storeReady = widget.store.loaded && !widget.store.readOnly;
+    widget.store.addListener(_onStoreChanged);
+    refreshTimer=Timer.periodic(const Duration(seconds:30),(_){if(mounted&&api.available&&!busy)load();});
     if (api.available) load();
   }
+
+  void _onStoreChanged(){final ready=widget.store.loaded&&!widget.store.readOnly;if(ready&&!_storeReady&&api.available&&!busy){_storeReady=true;load();}else if(!ready){_storeReady=false;}}
 
   @override
   void dispose() {
     api.close();
+    refreshTimer?.cancel();
+    widget.store.removeListener(_onStoreChanged);
     super.dispose();
   }
 
   Future<void> load() async {
+    if(busy)return;
     setState(() => busy = true);
     try {
       final r = await api.get('staff/forms'), i = await api.get('staff/inbox');
+      final items = ((i['items'] as List?) ?? []).cast<Record>();
       if (mounted) {
         setState(() {
           forms = ((r['items'] as List?) ?? []).cast<Record>();
-          inbox = ((i['items'] as List?) ?? []).cast<Record>();
+          inbox = items;
           error = '';
         });
       }
-    } catch (e) {
+      if (widget.store.loaded && !widget.store.readOnly) {
+        for (final item in items.where((x) => s(x['converted_application_id']).isEmpty)) {
+          await convertSubmission(item);
+        }
+      }    } catch (e) {
       if (mounted) setState(() => error = s(e));
     } finally {
       if (mounted) setState(() => busy = false);
@@ -212,7 +233,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                         subtitle: text(
                           '${item['submitted_at']} · ${item['form_id']}',
                         ),
-                        trailing: const Icon(Icons.chevron_right),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [if(s(item['converted_application_id']).isNotEmpty) const Icon(Icons.check_circle_outline,color:Colors.green) else converting.contains(s(item['id']))?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.hourglass_top),IconButton(tooltip:t('View application','عرض الطلب'),onPressed:()=>viewSubmission(item),icon:const Icon(Icons.chevron_right))]),
                         onTap: () => viewSubmission(item),
                       ),
                   ],
@@ -221,6 +242,47 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
       ],
     );
   }
+
+  Future<void> openApplicant(String id) async {
+    final record = widget.store.records[id] ?? widget.store.pending.where((e)=>e['applicant']==id).map((e)=>e['record'] as Record).firstOrNull;
+    if(record==null){await widget.store.sync();}
+    final found=widget.store.records[id];
+    if(found==null){if(mounted)setState(()=>error=t('The HR record is not available. Refresh and retry.','سجل HR غير متاح. حدّث البيانات وأعد المحاولة.'));return;}
+    final revision=widget.store.revisions[id]??'';
+    if(mounted)showDialog<void>(context:context,builder:(_)=>ProfileEditor(store:widget.store,record:copyRecord(found),revision:revision,onClosed:()=>Navigator.of(context).pop()));
+  }
+
+  Future<void> convertSubmission(Record item) async {
+    final submissionId=s(item['id']); if(submissionId.isEmpty)return;
+    final applicantId='M-$submissionId';
+    setState(()=>converting.add(submissionId));
+    try{
+      final existing=widget.store.records[applicantId];
+      if(existing==null){
+        if(widget.store.readOnly||!widget.store.loaded)throw StateError(t('Connect and synchronize the HR workspace first.','اتصل بمساحة HR وأكمل المزامنة أولاً.'));
+        final definition=item['form'] is Map?item['form'] as Record:<String,dynamic>{};
+        final questions=(definition['questions'] as List? ?? const []).whereType<Map>().map((q)=>Map<String,dynamic>.from(q)).toList();
+        final values=item['answers'] is Map?item['answers'] as Record:<String,dynamic>{};
+        String answer(RegExp pattern)=>questions.where((q)=>pattern.hasMatch('${q['label_en']} ${q['label_ar']}')).map((q){final value=values[s(q['id'])];if(value is Map)return 'https://drive.google.com/file/d/${s(value['id'])}/view';if(value is List)return value.map((v)=>s(v)).join(', ');final raw=s(value);if(['choice','select'].contains(q['type'])){final option=(q['options'] as List? ?? const []).whereType<Map>().where((o)=>s(o['id'])==raw).firstOrNull;return option==null?raw:s(option[widget.store.ar?'ar':'en']);}return raw;}).firstOrNull??'';
+        var name=answer(RegExp(r'full\s*name|applicant\s*name|^\s*name\s|الاسم',caseSensitive:false));
+        if(name.trim().isEmpty){for(final q in questions){if(q['type']=='text'&&s(values[s(q['id'])]).trim().isNotEmpty){name=s(values[s(q['id'])]).trim();break;}}}
+        if(name.trim().isEmpty)name=s(item['reference']);
+        final answers=<List<String>>[];final cv=<String>[];
+        for(final q in questions){final value=values[s(q['id'])];if(value==null||value=='')continue;String rendered;if(value is Map){final id=s(value['id']);rendered=id.isEmpty?'': 'https://drive.google.com/file/d/$id/view';if(RegExp(r'cv|resume|السيرة الذاتية',caseSensitive:false).hasMatch('${q['label_en']} ${q['label_ar']}')&&rendered.isNotEmpty)cv.add(rendered);}else if(value is List){rendered=value.join(', ');}else{rendered=s(value);if(['choice','select'].contains(q['type'])){final option=(q['options'] as List? ?? const []).whereType<Map>().where((o)=>s(o['id'])==rendered).firstOrNull;if(option!=null)rendered=s(option[widget.store.ar?'ar':'en']);}}
+          if(rendered.isNotEmpty)answers.add(['${s(q['label_en'])} / ${s(q['label_ar'])}',rendered]);}
+        final date=s(item['submitted_at']).isEmpty?DateTime.now():DateTime.tryParse(s(item['submitted_at']))??DateTime.now();
+        final record=<String,dynamic>{'id':applicantId,'source':'portal','sourceRef':s(item['reference']),'en':name,'ar':answer(RegExp(r'arabic\s*name|الاسم\s*بالعربية')),'dep':_department(answer(RegExp(r'department|position|job|القسم|الوظيفة'))),'phone':answer(RegExp(r'phone|mobile|هاتف|جوال')),'email':answer(RegExp(r'e-?mail|البريد')),'date':isoDate(date),'state':'new','expected':answer(RegExp(r'expected\s*salary|الراتب المتوقع')),'answers':answers,'cvLinks':cv,'history':[],'matches':[]};
+        widget.store.enqueue(record,'');
+        final deadline=DateTime.now().add(const Duration(seconds:75));
+        while(widget.store.isPending(applicantId)&&widget.store.error.isEmpty&&DateTime.now().isBefore(deadline)){if(!widget.store.busy)await widget.store.sync();await Future<void>.delayed(const Duration(milliseconds:200));}
+        if(widget.store.isPending(applicantId)||widget.store.hasConflict(applicantId)||!widget.store.records.containsKey(applicantId))throw StateError(widget.store.error.isEmpty?t('Google did not confirm the HR record. Retry after synchronization.','لم تؤكد Google حفظ سجل HR. أعد المحاولة بعد المزامنة.'):widget.store.error);
+      }
+      await api.post('staff/submissions/$submissionId/converted',{'applicant_id':applicantId});
+      item['converted_application_id']=applicantId;
+    }catch(e){if(mounted)setState(()=>error=s(e));}finally{if(mounted)setState(()=>converting.remove(submissionId));}
+  }
+
+  String _department(String value){final x=value.toLowerCase();const aliases={'data':['data','إدخال البيانات'],'cash':['cash','كاشير'],'buy':['procurement','purchas','مشتريات'],'fresh':['fresh','طازج'],'market':['market','تسويق'],'warehouse':['warehouse','مستودع'],'manager':['manager','supervisor','إدارة'],'hr':['human resource','موارد بشرية'],'account':['account','محاسب'],'events':['event','فعاليات'],'sales':['sales','مبيعات']};for(final entry in aliases.entries){if(entry.value.any(x.contains))return entry.key;}return 'other';}
 
   Future<void> launchPublic(Uri uri) async {
     await showDialog<void>(

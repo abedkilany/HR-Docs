@@ -803,7 +803,7 @@ class _WorkspaceState extends State<Workspace> {
                                 else if (page == 'reports')
                                   reports()
                                 else if (page == 'forms')
-                                  FormsAdminPage(ar: ar)
+                                  FormsAdminPage(ar: ar, store: store)
                                 else if (page == 'audit')
                                   AuditPage(entries: store.audit, ar: ar)
                                 else

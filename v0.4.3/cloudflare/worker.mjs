@@ -266,7 +266,7 @@ async function formsProxy(req,env,url,staff){
  requireAppRequest(req);
  if(!['GET','POST'].includes(req.method))throw new Failure(405,'method_not_allowed');
  const route=url.pathname.replace(/^\/api\/forms\/(?:staff|public)/,'');
- if(staff&&!['/forms','/inbox'].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/copy|\/publish)?$/.test(route))throw new Failure(404,'not_found');
+ if(staff&&!['/forms','/inbox'].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/copy|\/publish)?$/.test(route)&&!/^\/submissions\/[0-9a-f-]{36}\/converted$/.test(route))throw new Failure(404,'not_found');
  if(!staff&&!['/forms',''].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/versions\/[0-9a-f-]{36}\/submit)?$/.test(route))throw new Failure(404,'not_found');
  let current=null;if(staff){current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');}
  let payload='',parsed;
