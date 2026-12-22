@@ -1,0 +1,10 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ali_baba_recruitment/model.dart';
+import 'package:ali_baba_recruitment/google.dart';
+import 'dart:convert';
+void main(){
+ test('OAuth remains disconnected and validates input',(){final g=GoogleSession();expect(g.connected,false);expect(()=>g.configure({}),throwsFormatException);expect(randomToken(48).length,64);});
+ test('Stable source ID matches previous JS contract',(){final rows=[['Timestamp','Which department','Full Name','Phone Number','Email Address'],['12/13/2026 13:00:00','Data Entry','Example Name','03-123456','Test@example.com']];final p=mapSource(rows).single;expect(p['id'],'G2-2dde671814cfb65ffb57e576');expect(mapSource(rows)[0]['id'],p['id']);expect(mapSource([...rows,rows[1]])[1]['id'],isNot(p['id']));});
+ test('Journal replay handles retry, conflicting revision and form overlay',(){final p={'id':'G2-test','en':'Test','source':'form','state':'approved','profileOverrides':{'dep':'cash'}};final a=['event-1',p['id'],'',0,1,jsonEncode(p),'2026-12-13',1];final b=['event-2',p['id'],'',0,1,jsonEncode({...p,'state':'rejected'}),'2026-12-13',1];final ledger=replay([journalHeaders,a,a,b]);expect(ledger.accepted,{'event-1'});expect(ledger.rejected,{'event-2'});final out=compose([{'id':'G2-test','en':'Test','source':'form','state':'new','dep':'data','answers':[['Q','A']]}],ledger).values.single;expect(out['state'],'approved');expect(out['dep'],'cash');expect(out['answers'],[['Q','A']]);});
+ test('Training boundaries and pause on restored archive',(){final r={'trainingStart':'2026-11-01','state':'approved'};expect(trainingStatus(r,'2026-10-31'),'notStarted');expect(trainingStatus(r,'2026-11-01'),'training');expect(trainingStatus(r,'2026-11-15'),'training');expect(trainingStatus(r,'2026-11-16'),'finished');expect(trainingStatus(r,'2026-11-30'),'finished');expect(trainingStatus(r,'2026-12-01'),'over30');expect(autoDue(r,'2026-12-01'),true);expect(autoDue({...r,'autoArchivePaused':true},'2026-12-01'),false);expect(autoDue({'training':'finished','state':'approved'},'2026-12-01'),false);});
+}

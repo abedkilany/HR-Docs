@@ -1,0 +1,29 @@
+name: ali_baba_recruitment
+version: 0.4.5+1
+publish_to: none
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: 2.0.0
+  crypto: ^3.0.6
+  ffi: 2.2.0
+  http: 1.7.0
+  url_launcher: ^6.3.1
+  file_selector: ^1.1.0
+  unorm_dart: 0.3.4
+  pdfrx: 3.0.0
+  archive: ^4.7.1
+  xml: ^6.6.1
+  timezone: ^0.10.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png

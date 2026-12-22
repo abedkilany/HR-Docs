@@ -1,0 +1,4 @@
+.dart_tool/
+build/
+web_native_project/
+windows_native_project/
