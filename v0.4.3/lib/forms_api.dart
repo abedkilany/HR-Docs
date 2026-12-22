@@ -1,18 +1,18 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'app_config.dart';
 import 'model.dart';
 
 class FormsApi {
-  FormsApi({http.Client? client}) : _client = client ?? http.Client();
+  FormsApi({http.Client? client, bool? enabled})
+    : _client = client ?? http.Client(),
+      _enabled = enabled;
   final http.Client _client;
+  final bool? _enabled;
   bool get available =>
-      kIsWeb &&
-      Uri.base.scheme == 'https' &&
-      Uri.base.host ==
-          Uri.parse(
-            'https://ali-baba-recruitment.alibabasupermarket13.workers.dev',
-          ).host;
+      _enabled ??
+      (kIsWeb && Uri.base.scheme == 'https' && recruitmentFormsEnabled);
   Uri uri(String path) =>
       Uri.base.replace(path: path, query: null, fragment: null);
   Future<Record> get(String path) async => _request('GET', path);

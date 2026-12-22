@@ -1,8 +1,4 @@
-// Ali Baba Recruitment — 0.4.3. Fixed authenticated HR API; OAuth credentials remain server-side.
-const ORIGIN = 'https://ali-baba-recruitment.alibabasupermarket13.workers.dev';
-const CALLBACK = ORIGIN + '/auth/callback';
-const CLIENT = '418723795073-ol098vgqmgbehek7b116o8p1a8qgbq5n.apps.googleusercontent.com';
-const SHEETS = ['1A6BOYXn75BYGVX6fLiTKoAWfh5uqYSxINWee0YwhD3o','1gHAXQEa41iywlAP8K-qel2u5LVY01XWUYIe68r1w2lg'];
+// V0.4.3 authenticated HR API; deployment values are supplied through Worker configuration.
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets';
 const SESSION = '__Host-ali-hr-session', ATTEMPT = '__Host-ali-hr-oauth';
 const TTL = 30*86400, AUTH_TTL = 600;
@@ -24,7 +20,9 @@ class Failure extends Error {constructor(status,code){super(code);this.status=st
 async function key(env) {const bytes=unb64(env.SESSION_KEY||'');if(bytes.length!==32)throw new Failure(503,'configuration');return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);}
 async function seal(env,id,data) {const iv=crypto.getRandomValues(new Uint8Array(12));const out=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id)},await key(env),enc.encode(JSON.stringify(data)));return b64(iv)+'.'+b64(new Uint8Array(out));}
 async function unseal(env,id,raw) {const [i,c]=raw.split('.');return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(i),additionalData:enc.encode(id)},await key(env),unb64(c))));}
-function config(env) {if(env.GOOGLE_CLIENT_ID!==CLIENT||!env.GOOGLE_CLIENT_SECRET||!env.SESSION_KEY||!env.SESSIONS)throw new Failure(503,'configuration');}
+function config(env) {try{const origin=new URL(env.HR_APP_ORIGIN);if(origin.protocol!=='https:'||![origin.origin,origin.origin+'/'].includes(env.HR_APP_ORIGIN)||origin.pathname!=='/'||origin.search||origin.hash)throw new Error();}catch{throw new Failure(503,'configuration');}if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.HR_SOURCE_SPREADSHEET_ID||!env.HR_RECORDS_SPREADSHEET_ID||!env.SESSION_KEY||!env.SESSIONS)throw new Failure(503,'configuration');}
+const sheets=env=>[env.HR_SOURCE_SPREADSHEET_ID,env.HR_RECORDS_SPREADSHEET_ID];
+const callback=env=>new URL('/auth/callback',env.HR_APP_ORIGIN).toString();
 // Compatible with Workers that do not enable fetch_redirect_error.
 // Never follow an upstream redirect carrying OAuth credentials.
 async function fetchTimed(url,init={}) {
@@ -44,12 +42,12 @@ async function googleGet(access,url,stage) {
  if(!r.ok){const status=r.status;const suffix=status===401?'unauthorized':status===403?'forbidden':status===404?'not_found':'api_error';throw new Failure(status===401?401:status===403||status===404?403:502,stage+'_'+suffix);}
  try{return await r.json();}catch{throw new Failure(502,stage+'_response');}
 }
-async function identity(access) {
+async function identity(access,env) {
  const result=await googleGet(access,'https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress,permissionId,me)','drive');const u=result.user;
  if(!u||u.me!==true||!u.emailAddress||!u.permissionId)throw new Failure(403,'no_identity');
  // Check separately so the failure code identifies which sheet was inaccessible.
- await googleGet(access,'https://sheets.googleapis.com/v4/spreadsheets/'+SHEETS[0]+'?fields=spreadsheetId','source_sheet');
- await googleGet(access,'https://sheets.googleapis.com/v4/spreadsheets/'+SHEETS[1]+'?fields=spreadsheetId','hr_sheet');
+ await googleGet(access,'https://sheets.googleapis.com/v4/spreadsheets/'+sheets(env)[0]+'?fields=spreadsheetId','source_sheet');
+ await googleGet(access,'https://sheets.googleapis.com/v4/spreadsheets/'+sheets(env)[1]+'?fields=spreadsheetId','hr_sheet');
  return {displayName:String(u.displayName||''),emailAddress:String(u.emailAddress),permissionId:String(u.permissionId)};
 }
 async function remove(env,id){await env.SESSIONS.prepare('DELETE FROM sessions WHERE id=?').bind(id).run();}
@@ -66,13 +64,13 @@ async function session(req,env,includeAccess=false) {
     const w=await env.SESSIONS.prepare('UPDATE sessions SET sealed=? WHERE id=? AND sealed=? AND expires>?').bind(sealed,id,row.sealed,now()).run();
     if(w.meta.changes!==1){throw new Failure(409,'session_changed');}
    }
-   const user=await identity(data.access);
+   const user=await identity(data.access,env);
    if(user.permissionId!==data.user.permissionId)throw new Failure(403,'identity_changed');
    return {user,expires:row.expires,...(includeAccess?{access:data.access}: {})};
  }catch(e){if(e instanceof Failure&&(e.status===401||e.status===403)){await remove(env,id);}throw e;}
 }
 async function begin(req,env) {
- if(req.headers.get('Origin')!==ORIGIN)throw new Failure(403,'invalid_origin');
+ if(req.headers.get('Origin')!==env.HR_APP_ORIGIN)throw new Failure(403,'invalid_origin');
  const state=random(),verifier=random(),id=await hash(state);
  // Periodic bounded cleanup of expired rows, no applicant data stored here.
  await env.SESSIONS.batch([
@@ -80,7 +78,7 @@ async function begin(req,env) {
    env.SESSIONS.prepare('DELETE FROM sessions WHERE expires<=?').bind(now()),
    env.SESSIONS.prepare('INSERT INTO oauth_attempts(id,verifier,expires) VALUES(?,?,?)').bind(id,verifier,now()+AUTH_TTL)
  ]);
- const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:CALLBACK,response_type:'code',scope:SCOPE,state,code_challenge:await hash(verifier),code_challenge_method:'S256',access_type:'offline',prompt:'consent select_account'});
+ const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:callback(env),response_type:'code',scope:SCOPE,state,code_challenge:await hash(verifier),code_challenge_method:'S256',access_type:'offline',prompt:'consent select_account'});
  return redirect(u.toString(),[cookieHeader(ATTEMPT,state,AUTH_TTL)]);
 }
 async function finish(req,env,url) {
@@ -93,10 +91,10 @@ async function finish(req,env,url) {
  if(url.searchParams.has('error'))return redirect('/?auth=google_cancelled',[clear]);
  if(!url.searchParams.get('code'))return redirect('/?auth=missing_code',[clear]);
  stage='token_exchange';
- const t=await exchange(env,{grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:CALLBACK,code_verifier:attempt.verifier});
+ const t=await exchange(env,{grant_type:'authorization_code',code:url.searchParams.get('code'),redirect_uri:callback(env),code_verifier:attempt.verifier});
  if(typeof t.refresh_token!=='string'||!t.refresh_token)throw new Failure(401,'no_refresh_token');
  stage='identity_check';
- const user=await identity(t.access_token),sid=random(),sessionId=await hash(sid),expires=now()+TTL;
+ const user=await identity(t.access_token,env),sid=random(),sessionId=await hash(sid),expires=now()+TTL;
  stage='session_encryption';
  const sealed=await seal(env,sessionId,{access:t.access_token,refresh:t.refresh_token,accessExpires:now()+Math.floor(t.expires_in),user});
  stage='session_database';
@@ -105,9 +103,9 @@ async function finish(req,env,url) {
  return redirect('/',[clear,cookieHeader(SESSION,sid,TTL)]);
  }catch(e){const code=e instanceof Failure&&Object.hasOwn(notices,e.code)?e.code:stage;return redirect('/?auth='+code,[clear]);}
 }
-async function signout(req,env){if(req.headers.get('Origin')!==ORIGIN)throw new Failure(403,'invalid_origin');const sid=cookie(req,SESSION);if(valid(sid))await remove(env,await hash(sid));return redirect('/',[cookieHeader(SESSION,'',0),cookieHeader(ATTEMPT,'',0)]);}
-function page(user,notice='') {const content=user?`<p class="success">Google connected</p><p>${escape(user.displayName)}<br>${escape(user.emailAddress)}</p><p>Both recruitment sheets are accessible. No recruitment data was loaded or changed. <a href="/">Open workspace</a></p><form method="post" action="/auth/logout"><button>Disconnect</button></form>`:`<p>Connect with your authorized company Google account to verify secure sign-in.</p><form method="post" action="/auth/login"><button>Connect Google</button></form>`;
- return reply(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ali Baba Recruitment · Auth check</title><style>body{margin:0;background:#f5f6f8;color:#20252e;font:16px system-ui;display:grid;min-height:100vh;place-items:center}main{max-width:520px;margin:24px;background:white;padding:36px;border:1px solid #e8ebef;border-radius:18px}h1{color:#e91e2b;font-size:26px}button{background:#e91e2b;color:white;border:0;border-radius:8px;padding:13px 24px;font:inherit;cursor:pointer}.success{color:#18724b;font-weight:700}.notice{color:#a22624}small{color:#687180}</style></head><body><main><small>V0.4.1 · Authentication check only</small><h1>Ali Baba Recruitment</h1>${notice?`<p class="notice">${escape(notice)}</p>`:''}${content}<p><small>Session information stays on the server. This page is not the production HR interface.</small></p></main></body></html>`,200,'text/html; charset=utf-8');}
+async function signout(req,env){if(req.headers.get('Origin')!==env.HR_APP_ORIGIN)throw new Failure(403,'invalid_origin');const sid=cookie(req,SESSION);if(valid(sid))await remove(env,await hash(sid));return redirect('/',[cookieHeader(SESSION,'',0),cookieHeader(ATTEMPT,'',0)]);}
+function page(user,notice='',companyName='HR') {const company=escape(companyName);const content=user?`<p class="success">Google connected</p><p>${escape(user.displayName)}<br>${escape(user.emailAddress)}</p><p>Both recruitment sheets are accessible. No recruitment data was loaded or changed. <a href="/">Open workspace</a></p><form method="post" action="/auth/logout"><button>Disconnect</button></form>`:`<p>Connect with your authorized company Google account to verify secure sign-in.</p><form method="post" action="/auth/login"><button>Connect Google</button></form>`;
+ return reply(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${company} Recruitment · Auth check</title><style>body{margin:0;background:#f5f6f8;color:#20252e;font:16px system-ui;display:grid;min-height:100vh;place-items:center}main{max-width:520px;margin:24px;background:white;padding:36px;border:1px solid #e8ebef;border-radius:18px}h1{color:#e91e2b;font-size:26px}button{background:#e91e2b;color:white;border:0;border-radius:8px;padding:13px 24px;font:inherit;cursor:pointer}.success{color:#18724b;font-weight:700}.notice{color:#a22624}small{color:#687180}</style></head><body><main><small>V0.4.3 · Authentication check only</small><h1>${company} Recruitment</h1>${notice?`<p class="notice">${escape(notice)}</p>`:''}${content}<p><small>Session information stays on the server. This page is not the production HR interface.</small></p></main></body></html>`,200,'text/html; charset=utf-8');}
 // Static diagnostic codes only: never expose Google error descriptions, secrets, or database errors.
 const notices={
  invalid:'State or browser login cookie did not match. Retry from the same browser.',
@@ -124,11 +122,11 @@ for(const [prefix,label] of [['drive','Google Drive identity'],['source_sheet','
 function noticeFor(code){return Object.hasOwn(notices,code)?'Diagnostic code: '+code+' — '+notices[code]:'';}
 // Only the two existing ranges can be read. No generic Google API proxy.
 const MAX_SHEET_BYTES=8*1024*1024;
-function requireAppRequest(req){
+function requireAppRequest(req,env){
  const origin=req.headers.get('Origin'),site=req.headers.get('Sec-Fetch-Site');
- if(req.headers.get('X-HR-Request')!=='1'||(origin!==null&&origin!==ORIGIN)||(site!==null&&site!=='same-origin'))throw new Failure(403,'invalid_origin');
+ if(req.headers.get('X-HR-Request')!=='1'||(origin!==null&&origin!==env.HR_APP_ORIGIN)||(site!==null&&site!=='same-origin'))throw new Failure(403,'invalid_origin');
 }
-async function values(access,sheet,range,render){
+async function values(access,sheet,range,render,expectedFirst='Event ID'){
  const url='https://sheets.googleapis.com/v4/spreadsheets/'+sheet+'/values/'+encodeURIComponent(range)+'?'+new URLSearchParams({valueRenderOption:render,majorDimension:'ROWS'});
  const r=await fetchTimed(url,{headers:{Authorization:'Bearer '+access,Accept:'application/json'}});
  if(!r.ok)throw new Failure(r.status===401?401:[403,404].includes(r.status)?403:502,'sheet_read_failed');
@@ -142,14 +140,14 @@ async function values(access,sheet,range,render){
  if(!data||!Array.isArray(data.values)||!Array.isArray(data.values[0]))throw new Failure(502,'sheet_read_failed');
  // A mismatched header must not silently be interpreted as an empty ledger or source.
  const first=String(data.values[0][0]??'').trim();
- if(first!==(sheet===SHEETS[0]?'Timestamp':'Event ID'))throw new Failure(502,'unexpected_sheet_header');
+ if(first!==expectedFirst)throw new Failure(502,'unexpected_sheet_header');
  return {values:data.values};
 }
 async function snapshot(req,env){
- requireAppRequest(req);
+ requireAppRequest(req,env);
  const current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');
- const applications=await values(current.access,SHEETS[0],"'Form Responses 1'!A:EB",'FORMATTED_VALUE');
- const journal=await values(current.access,SHEETS[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');
+ const applications=await values(current.access,sheets(env)[0],"'Form Responses 1'!A:EB",'FORMATTED_VALUE','Timestamp');
+ const journal=await values(current.access,sheets(env)[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');
  // Recheck existence: a logout during the fetch must not release a snapshot.
  const sid=cookie(req,SESSION);const row=await env.SESSIONS.prepare('SELECT sealed, expires FROM sessions WHERE id=?').bind(await hash(sid)).first();
  if(!row||row.expires<=now())throw new Failure(401,'not_connected');
@@ -200,11 +198,11 @@ async function activeSession(req,env){
  if(!row||row.expires<=now())throw new Failure(401,'not_connected');
 }
 async function appJournal(req,env){
- requireAppRequest(req);const current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');
- const data=await values(current.access,SHEETS[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');await activeSession(req,env);return json(data);
+ requireAppRequest(req,env);const current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');
+ const data=await values(current.access,sheets(env)[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');await activeSession(req,env);return json(data);
 }
 async function appendJournal(req,env){
- requireAppRequest(req);if(req.headers.get('Origin')!==ORIGIN)throw new Failure(403,'invalid_origin');
+ requireAppRequest(req,env);if(req.headers.get('Origin')!==env.HR_APP_ORIGIN)throw new Failure(403,'invalid_origin');
  const current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');
  if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))throw new Failure(415,'invalid_content_type');
  if(Number(req.headers.get('Content-Length')||0)>8*1024*1024)throw new Failure(413,'payload_too_large');
@@ -214,7 +212,7 @@ async function appendJournal(req,env){
  if(a.actorId!==current.user.permissionId||a.actorEmail!==current.user.emailAddress||a.actorName!==current.user.displayName)throw new Failure(409,'account_changed');
  if(p.cvAttachment!=null){const c=p.cvAttachment;if(!object(c)||typeof c.name!=='string'||typeof c.data!=='string'||c.data.length>6990508||!/^JVBERi[0-3]/.test(c.data)||c.data.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(c.data))throw new Failure(400,'invalid_attachment');}
  const raw=JSON.stringify(p);if(raw.length>7500000)throw new Failure(413,'record_too_large');
- const {values:rows}=await values(current.access,SHEETS[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');const l=ledgerOf(rows);
+ const {values:rows}=await values(current.access,sheets(env)[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');const l=ledgerOf(rows);
  const existing=l.groups.get(e.id);if(existing){if(existing.app!==e.applicant||existing.parent!==e.parent||existing.raw!==raw)throw new Failure(409,'event_id_reused');return json({appended:false,conflict:!l.accepted.has(e.id),alreadyRecorded:true});}
  const prior=l.records.get(e.applicant);
  if((l.revisions.get(e.applicant)||'')!==e.parent||!lifecycle(prior,p))return json({appended:false,conflict:true});
@@ -227,7 +225,7 @@ async function appendJournal(req,env){
  // may still require a future paginated journal migration as the ledger grows.
  if(enc.encode(JSON.stringify({values:[...rows,...newRows]})).byteLength>MAX_SHEET_BYTES-65536)throw new Failure(413,'journal_capacity');
  await activeSession(req,env);
- const url='https://sheets.googleapis.com/v4/spreadsheets/'+SHEETS[1]+'/values/'+encodeURIComponent("'App Journal'!A:H")+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS';
+ const url='https://sheets.googleapis.com/v4/spreadsheets/'+sheets(env)[1]+'/values/'+encodeURIComponent("'App Journal'!A:H")+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS';
  const r=await fetchTimed(url,{method:'POST',headers:{Authorization:'Bearer '+current.access,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({majorDimension:'ROWS',values:newRows})});
  if(!r.ok)throw new Failure(r.status===401?401:r.status===403?403:502,'journal_write_failed');
  // The client reads the ledger again and checks accepted/rejected; no overwrite.
@@ -239,11 +237,11 @@ function driveIds(value){
 }
 const cvHeader=/CV Link|السيرة الذاتية|resume/i;
 async function cvFile(req,env,id){
- requireAppRequest(req);if(!/^[-\w]{10,200}$/.test(id))throw new Failure(400,'invalid_file');
+ requireAppRequest(req,env);if(!/^[-\w]{10,200}$/.test(id))throw new Failure(400,'invalid_file');
  const current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');
- const {values:rows}=await values(current.access,SHEETS[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');const ledger=ledgerOf(rows);
+ const {values:rows}=await values(current.access,sheets(env)[1],"'App Journal'!A:H",'UNFORMATTED_VALUE');const ledger=ledgerOf(rows);
  let allowed=false;for(const p of ledger.records.values()){if(purged(p)||trashed(p))continue;const links=Array.isArray(p.cvLinks)?p.cvLinks:[];const answers=Array.isArray(p.answers)?p.answers:[];if(links.some(v=>driveIds(v).includes(id))||answers.some(a=>Array.isArray(a)&&cvHeader.test(text(a[0]))&&driveIds(a[1]).includes(id))){allowed=true;break;}}
- if(!allowed){const {values:source}=await values(current.access,SHEETS[0],"'Form Responses 1'!A:EB",'FORMATTED_VALUE');const columns=source[0].map((v,i)=>cvHeader.test(text(v))?i:-1).filter(i=>i>=0);allowed=source.slice(1).some(row=>columns.some(i=>driveIds(row[i]).includes(id)));}
+ if(!allowed){const {values:source}=await values(current.access,sheets(env)[0],"'Form Responses 1'!A:EB",'FORMATTED_VALUE','Timestamp');const columns=source[0].map((v,i)=>cvHeader.test(text(v))?i:-1).filter(i=>i>=0);allowed=source.slice(1).some(row=>columns.some(i=>driveIds(row[i]).includes(id)));}
  if(!allowed)throw new Failure(404,'cv_not_linked');
  const base='https://www.googleapis.com/drive/v3/files/'+id;
  const meta=await googleGet(current.access,base+'?fields=name,mimeType,size,capabilities(canDownload)&supportsAllDrives=true','drive');
@@ -258,12 +256,12 @@ async function cvFile(req,env,id){
  const h=headers('application/octet-stream');h.set('X-HR-Filename',encodeURIComponent((native?'CV.pdf':text(meta.name)||'CV').slice(0,255)));h.set('X-HR-Mime',native?'application/pdf':text(meta.mimeType).replace(/[^a-zA-Z0-9.+/_-]/g,'')||'application/octet-stream');return new Response(stream,{headers:h});
 }
 async function appLogout(req,env){
- requireAppRequest(req);if(req.headers.get('Origin')!==ORIGIN)throw new Failure(403,'invalid_origin');
+ requireAppRequest(req,env);if(req.headers.get('Origin')!==env.HR_APP_ORIGIN)throw new Failure(403,'invalid_origin');
  const sid=cookie(req,SESSION);if(valid(sid))await remove(env,await hash(sid));
  return json({connected:false},200,[cookieHeader(SESSION,'',0),cookieHeader(ATTEMPT,'',0)]);
 }
 async function formsProxy(req,env,url,staff){
- requireAppRequest(req);
+ requireAppRequest(req,env);
  if(!['GET','POST'].includes(req.method))throw new Failure(405,'method_not_allowed');
  const route=url.pathname.replace(/^\/api\/forms\/(?:staff|public)/,'');
  if(staff&&!['/forms','/inbox'].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/copy|\/publish)?$/.test(route)&&!/^\/submissions\/[0-9a-f-]{36}\/converted$/.test(route))throw new Failure(404,'not_found');
@@ -294,7 +292,7 @@ async function publicAsset(req,env){
  }
  return new Response(asset.body,{status:asset.status,headers:h});
 }
-export default {async fetch(req,env){try{const u=new URL(req.url);if(u.origin!==ORIGIN)return reply('Not found',404);config(env);
+export default {async fetch(req,env){try{const u=new URL(req.url);if(u.origin!==env.HR_APP_ORIGIN)return reply('Not found',404);config(env);
  if(u.pathname==='/auth/login'&&req.method==='POST')return await begin(req,env);
  if(u.pathname==='/auth/callback'&&req.method==='GET')return await finish(req,env,u);
  if(u.pathname==='/auth/logout'&&req.method==='POST')return await signout(req,env);
@@ -308,7 +306,7 @@ export default {async fetch(req,env){try{const u=new URL(req.url);if(u.origin!==
  if(u.pathname==='/api/logout'&&req.method==='POST')return await appLogout(req,env);
  if(u.pathname.startsWith('/api/')||(!['/auth/check'].includes(u.pathname)&&u.pathname.startsWith('/auth/')))return reply('Not found',404);
  if(u.pathname==='/'&&req.method==='GET'&&env.ASSETS&&!u.searchParams.has('auth'))return await publicAsset(req,env);
- if((u.pathname==='/'||u.pathname==='/auth/check')&&req.method==='GET'){let s;try{s=await session(req,env);}catch(e){if(e instanceof Failure&&(e.status===401||e.status===403))return page(null,'Session no longer authorized. Reconnect.');throw e;}return page(s?.user,noticeFor(u.searchParams.get('auth')));}
+ if((u.pathname==='/'||u.pathname==='/auth/check')&&req.method==='GET'){let s;try{s=await session(req,env);}catch(e){if(e instanceof Failure&&(e.status===401||e.status===403))return page(null,'Session no longer authorized. Reconnect.',env.HR_COMPANY_NAME);throw e;}return page(s?.user,noticeFor(u.searchParams.get('auth')),env.HR_COMPANY_NAME);}
  if(env.ASSETS&&['GET','HEAD'].includes(req.method))return await publicAsset(req,env);
  return reply('Not found',404);
  }catch(e){const status=e instanceof Failure?e.status:503;return json({error:e instanceof Failure?e.code:'temporarily_unavailable'},status);}}};

@@ -16,7 +16,7 @@ No Google Forms, applicant records, existing spreadsheets, Drive folders, deploy
 
 ## Implemented in this branch
 
-- Added `forms_backend/`, a Node 22 service bound to localhost, Google service-account access, Drive folder/file persistence, and Google Sheets rows for drafts, versions, requests, and submissions.
+- Added `forms_backend/`, a Node 22 service bound to localhost, company-account OAuth refresh-token access, Drive folder/file persistence, and Google Sheets rows for drafts, versions, requests, and submissions. See the remediation report for current live-integration prerequisites and synthetic verification limits.
 - Added stable UUID form/question/option/submission identifiers; bilingual labels; text, number, date, choice, dropdown, and attachment question validation; required answers; simple conditional visibility; draft copies; immutable publication snapshots; and active publication pointers.
 - Added Flutter Form Builder and inbox screens in the V0.4.3 Web app. Staff can create/edit/copy forms, edit/reorder/delete questions, set required/conditional behavior, publish/stop forms, open public links, and inspect submission answers/files.
 - Added an anonymous responsive Flutter form page with Arabic/English switching, conditional questions, file upload selection, validation, and reference confirmation.
@@ -39,7 +39,7 @@ No Google Forms, applicant records, existing spreadsheets, Drive folders, deploy
 ## Remaining work and prerequisites
 
 1. Provision the Oracle hostname, TLS/reverse proxy, secret manager, a new `Ali Baba HR/Applicants` folder, a new spreadsheet under `Ali Baba HR/Database` with `Forms`, `Versions`, `Requests`, `Submissions` tabs, and one HMAC secret shared only between Worker and Oracle.
-2. Confirm the new Drive folders are separate from Old Data and all five excluded files before sharing service-account permissions.
+2. Provision a dedicated Applicants folder and database spreadsheet that do not overlap Old Data or the five excluded files; configure the company OAuth account and Oracle secrets. No service-account permissions are used by the current backend.
 3. Configure the deployed V0.4.3 Worker with the Oracle origin and HMAC secret, and enforce the approved staff access policy. No public browser receives the key.
 4. Run browser and end-to-end checks against synthetic records and an owner-provided empty test folder. Current source builds locally but is not ready for live user trial or production.
 

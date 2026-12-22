@@ -57,6 +57,6 @@ export function createApp({ store, secret = process.env.HR_FORMS_HMAC_SECRET, no
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 8080), store = await GoogleWorkspaceStore.fromEnvironment();
+  const port = Number(process.env.PORT || 8080), store = await GoogleWorkspaceStore.fromEnvironment(); await store.validateSchema();
   createApp({ store }).listen(port, '127.0.0.1', () => process.stdout.write(`HR forms backend listening on 127.0.0.1:${port}\n`));
 }
