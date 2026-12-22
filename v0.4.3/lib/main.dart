@@ -13,6 +13,7 @@ import 'profile.dart';
 import 'audit_page.dart';
 import 'save_file.dart';
 import 'forms_page.dart';
+import 'app_config.dart';
 
 const red = Color(0xffe91e2b),
     ink = Color(0xff20252e),
@@ -76,7 +77,7 @@ class _RecruitmentAppState extends State<RecruitmentApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: 'Ali Baba Recruitment',
+    title: hrApplicationTitle,
     locale: Locale(widget.store.ar ? 'ar' : 'en'),
     supportedLocales: const [Locale('en'), Locale('ar')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -699,120 +700,156 @@ class _WorkspaceState extends State<Workspace> {
                     : null,
               ),
               Expanded(
-                child: !store.ready
-                    ? Center(
-                        child: store.error.isEmpty
-                            ? const CircularProgressIndicator()
-                            : Text(store.error),
-                      )
-                    : profileRecord != null && (!kIsWeb || store.loaded)
-                    ? ProfileEditor(
-                        key: editorKey,
-                        store: store,
-                        record: profileRecord!,
-                        revision: profileRevision,
-                        adding: addingProfile,
-                        onClosed: closeProfile,
-                      )
-                    : SingleChildScrollView(
-                        key: PageStorageKey(page),
-                        padding: const EdgeInsets.fromLTRB(34, 30, 34, 48),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 1482),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (store.error.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 14),
-                                    child: card(
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.warning_amber,
-                                            color: red,
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(child: Text(store.error)),
-                                          if (store.google.connected)
-                                            TextButton(
-                                              onPressed: () => store.sync(),
-                                              child: Text(
-                                                t('Retry', 'إعادة المحاولة'),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: !store.ready
+                          ? Center(
+                              child: store.error.isEmpty
+                                  ? const CircularProgressIndicator()
+                                  : Text(store.error),
+                            )
+                          : profileRecord != null && (!kIsWeb || store.loaded)
+                          ? ProfileEditor(
+                              key: editorKey,
+                              store: store,
+                              record: profileRecord!,
+                              revision: profileRevision,
+                              adding: addingProfile,
+                              onClosed: closeProfile,
+                            )
+                          : SingleChildScrollView(
+                              key: PageStorageKey(page),
+                              padding: const EdgeInsets.fromLTRB(
+                                34,
+                                30,
+                                34,
+                                48,
+                              ),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 1482,
                                   ),
-                                if (store.readOnly && store.loaded)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 12),
-                                    child: Text(
-                                      t(
-                                        'Connect before editing',
-                                        'اتصل قبل التعديل',
-                                      ),
-                                      style: const TextStyle(
-                                        color: Colors.blueGrey,
-                                      ),
-                                    ),
-                                  ),
-                                if (page == 'settings')
-                                  Column(
+                                  child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      settings(),
-                                      const SizedBox(height: 18),
-                                      DepartmentSettings(store: store, ar: ar),
-                                    ],
-                                  )
-                                else if (!store.loaded)
-                                  card(
-                                    Column(
-                                      children: [
-                                        head(
-                                          t(
-                                            'Connect to Google',
-                                            'الاتصال مع Google',
+                                      if (store.error.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 14,
                                           ),
-                                          kIsWeb
-                                              ? t(
-                                                  'Open the deployed HTTPS application to connect.',
-                                                  'افتح رابط التطبيق المنشور للاتصال.',
-                                                )
-                                              : t(
-                                                  'All applications and HR records load automatically.',
-                                                  'تُجلب جميع الطلبات وسجلات HR تلقائياً.',
+                                          child: card(
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.warning_amber,
+                                                  color: red,
                                                 ),
-                                        ),
-                                        const SizedBox(height: 18),
-                                        FilledButton(
-                                          onPressed: () => go('settings'),
-                                          child: Text(
-                                            t('Open settings', 'فتح الإعدادات'),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Text(store.error),
+                                                ),
+                                                if (store.google.connected)
+                                                  TextButton(
+                                                    onPressed: () =>
+                                                        store.sync(),
+                                                    child: Text(
+                                                      t(
+                                                        'Retry',
+                                                        'إعادة المحاولة',
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                  )
-                                else if (page == 'overview')
-                                  overview()
-                                else if (page == 'reports')
-                                  reports()
-                                else if (page == 'forms')
-                                  FormsAdminPage(ar: ar, store: store)
-                                else if (page == 'audit')
-                                  AuditPage(entries: store.audit, ar: ar)
-                                else
-                                  listing(),
-                              ],
+                                      if (store.readOnly && store.loaded)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 12,
+                                          ),
+                                          child: Text(
+                                            t(
+                                              'Connect before editing',
+                                              'اتصل قبل التعديل',
+                                            ),
+                                            style: const TextStyle(
+                                              color: Colors.blueGrey,
+                                            ),
+                                          ),
+                                        ),
+                                      if (page == 'settings')
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            settings(),
+                                            const SizedBox(height: 18),
+                                            DepartmentSettings(
+                                              store: store,
+                                              ar: ar,
+                                            ),
+                                          ],
+                                        )
+                                      else if (!store.loaded)
+                                        card(
+                                          Column(
+                                            children: [
+                                              head(
+                                                t(
+                                                  'Connect to Google',
+                                                  'الاتصال مع Google',
+                                                ),
+                                                kIsWeb
+                                                    ? t(
+                                                        'Open the deployed HTTPS application to connect.',
+                                                        'افتح رابط التطبيق المنشور للاتصال.',
+                                                      )
+                                                    : t(
+                                                        'All applications and HR records load automatically.',
+                                                        'تُجلب جميع الطلبات وسجلات HR تلقائياً.',
+                                                      ),
+                                              ),
+                                              const SizedBox(height: 18),
+                                              FilledButton(
+                                                onPressed: () => go('settings'),
+                                                child: Text(
+                                                  t(
+                                                    'Open settings',
+                                                    'فتح الإعدادات',
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      else if (page == 'overview')
+                                        overview()
+                                      else if (page == 'reports')
+                                        reports()
+                                      else if (page == 'forms')
+                                        const SizedBox.shrink()
+                                      else if (page == 'audit')
+                                        AuditPage(entries: store.audit, ar: ar)
+                                      else
+                                        listing(),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                    ),
+                    Positioned.fill(
+                      child: Offstage(
+                        offstage: page != 'forms' || !store.ready,
+                        child: FormsAdminPage(ar: ar, store: store),
                       ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

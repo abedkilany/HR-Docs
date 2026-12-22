@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import worker from './worker.mjs';
-const O='https://ali-baba-recruitment.alibabasupermarket13.workers.dev';
-const ID='418723795073-ol098vgqmgbehek7b116o8p1a8qgbq5n.apps.googleusercontent.com';
+const O='https://recruitment.example.test';
+const ID='oauth-client-synthetic';
 const A='__Host-ali-hr-oauth', S='__Host-ali-hr-session';
 const db=new DatabaseSync(':memory:'); db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
 const D1={prepare(sql){return{bind(...args){return{first:async()=>db.prepare(sql).get(...args)||null,run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})}}}},async batch(stmts){db.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(await s.run());db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}}};
-const env={GOOGLE_CLIENT_ID:ID,GOOGLE_CLIENT_SECRET:'test-secret',SESSION_KEY:Buffer.alloc(32,7).toString('base64'),SESSIONS:D1};
+const env={HR_APP_ORIGIN:O,HR_COMPANY_NAME:'Synthetic HR',HR_SOURCE_SPREADSHEET_ID:'source-sheet-synthetic',HR_RECORDS_SPREADSHEET_ID:'records-sheet-synthetic',GOOGLE_CLIENT_ID:ID,GOOGLE_CLIENT_SECRET:'test-secret',SESSION_KEY:Buffer.alloc(32,7).toString('base64'),SESSIONS:D1};
 let deny=false, denyHr=false, tokenError=null, omitRefresh=false, tokenCalls=0, refreshCalls=0, refreshInvalid=false, nextExpiry=3600;
-globalThis.fetch=async (url,init)=>{url=String(url);if(url==='https://oauth2.googleapis.com/token'){tokenCalls++;const body=new URLSearchParams(init.body);assert.equal(body.get('client_secret'),'test-secret');if(body.get('grant_type')==='refresh_token'){refreshCalls++;assert.equal(body.get('refresh_token'),'refresh-test');if(refreshInvalid)return Response.json({error:'invalid_grant'},{status:400});return Response.json({access_token:'access-new',expires_in:3600});}if(tokenError)return Response.json({error:tokenError,error_description:'private diagnostic content'},{status:400});assert.equal(body.get('code'),'test-code');assert.equal(body.get('redirect_uri'),O+'/auth/callback');assert.ok(body.get('code_verifier'));return Response.json({access_token:'access-test',...(omitRefresh?{}:{refresh_token:'refresh-test'}),expires_in:nextExpiry});}assert.match(init.headers.Authorization,/^Bearer access-(test|new)$/);if(url.includes('/drive/v3/about'))return Response.json({user:{me:true,permissionId:'id-test',displayName:'Test <Name>',emailAddress:'test@example.test'}});if(url.includes('/spreadsheets/'))return (deny||(denyHr&&url.includes('1gHAXQEa41iywlAP8K-qel2u5LVY01XWUYIe68r1w2lg')))?Response.json({}, {status:403}):Response.json({spreadsheetId:'ok'});throw Error('Unexpected outbound request');};
+globalThis.fetch=async (url,init)=>{url=String(url);if(url==='https://oauth2.googleapis.com/token'){tokenCalls++;const body=new URLSearchParams(init.body);assert.equal(body.get('client_secret'),'test-secret');if(body.get('grant_type')==='refresh_token'){refreshCalls++;assert.equal(body.get('refresh_token'),'refresh-test');if(refreshInvalid)return Response.json({error:'invalid_grant'},{status:400});return Response.json({access_token:'access-new',expires_in:3600});}if(tokenError)return Response.json({error:tokenError,error_description:'private diagnostic content'},{status:400});assert.equal(body.get('code'),'test-code');assert.equal(body.get('redirect_uri'),O+'/auth/callback');assert.ok(body.get('code_verifier'));return Response.json({access_token:'access-test',...(omitRefresh?{}:{refresh_token:'refresh-test'}),expires_in:nextExpiry});}assert.match(init.headers.Authorization,/^Bearer access-(test|new)$/);if(url.includes('/drive/v3/about'))return Response.json({user:{me:true,permissionId:'id-test',displayName:'Test <Name>',emailAddress:'test@example.test'}});if(url.includes('/spreadsheets/'))return (deny||(denyHr&&url.includes(env.HR_RECORDS_SPREADSHEET_ID)))?Response.json({}, {status:403}):Response.json({spreadsheetId:'ok'});throw Error('Unexpected outbound request');};
 const req=(path,method='GET',cookies='',origin=O)=>worker.fetch(new Request(O+path,{method,headers:{...(method==='POST'?{Origin:origin}:{}),...(cookies?{Cookie:cookies}:{})}}),env);
 const getCookie=(r,name)=>r.headers.getSetCookie().find(c=>c.startsWith(name+'=')).split(';')[0];
 async function start(){const r=await req('/auth/login','POST');assert.equal(r.status,303);const u=new URL(r.headers.get('Location'));assert.equal(u.origin,'https://accounts.google.com');assert.equal(u.searchParams.get('access_type'),'offline');assert.equal(u.searchParams.get('code_challenge_method'),'S256');return {state:u.searchParams.get('state'),cookie:getCookie(r,A),challenge:u.searchParams.get('code_challenge')};}
@@ -68,6 +68,13 @@ test('forms proxy keeps public requests same-origin and signs staff calls',async
  finally{globalThis.fetch=original;await req('/auth/logout','POST',cookie);}
 });
 
+test('deployment origin, company name and sheet IDs come from Worker configuration',async()=>{
+ const alternate={...env,HR_APP_ORIGIN:'https://recruitment-alt.example.test',HR_COMPANY_NAME:'Synthetic Company'};
+ const allowed=await worker.fetch(new Request(alternate.HR_APP_ORIGIN+'/'),alternate);
+ assert.equal(allowed.status,200);assert.match(await allowed.text(),/Synthetic Company Recruitment/);
+ assert.equal((await worker.fetch(new Request(O+'/'),alternate)).status,404);
+});
+
 test('recruitment snapshot, same-origin and authenticated',async t=>{
  const original=globalThis.fetch;let reads=[];refreshInvalid=false;nextExpiry=3600;
  globalThis.fetch=async (url,init)=>{
@@ -83,7 +90,7 @@ test('recruitment snapshot, same-origin and authenticated',async t=>{
  try{
   await t.test('no session and cross-origin are denied without Google reads',async()=>{assert.equal((await api('/api/snapshot')).status,401);assert.equal((await api('/api/snapshot','',{Origin:'https://evil.example'})).status,403);assert.equal((await req('/api/snapshot')).status,403);assert.equal(reads.length,0);});
   const c=getCookie(await finish(await start()),S);
-  await t.test('only exact ranges and render modes, no token and no caching',async()=>{const r=await api('/api/snapshot',c,{'Sec-Fetch-Site':'same-origin'});assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control'),/no-store/);const d=await r.json();assert.deepEqual(d.applications.values,[['Timestamp'],['test']]);assert.deepEqual(d.journal.values,[['Event ID']]);assert.equal(d.user.emailAddress,'test@example.test');assert.doesNotMatch(JSON.stringify(d),/access-test|refresh-test|test-secret/);assert.equal(reads.length,2);});
+  await t.test('only exact ranges and render modes, no token and no caching',async()=>{const r=await api('/api/snapshot',c,{'Sec-Fetch-Site':'same-origin'});assert.equal(r.status,200,await r.clone().text());assert.match(r.headers.get('Cache-Control'),/no-store/);const d=await r.json();assert.deepEqual(d.applications.values,[['Timestamp'],['test']]);assert.deepEqual(d.journal.values,[['Event ID']]);assert.equal(d.user.emailAddress,'test@example.test');assert.doesNotMatch(JSON.stringify(d),/access-test|refresh-test|test-secret/);assert.equal(reads.length,2);});
   await t.test('no generic proxy or arbitrary snapshot writes',async()=>{assert.equal((await api('/api/snapshot',c,{Origin:O},'POST')).status,404);assert.equal((await api('/api/journal/append',c,{Origin:O},'POST')).status,415);assert.equal((await api('/api/drive',c)).status,404);});
   await t.test('sheet authorization denial is fail closed',async()=>{denyHr=true;try{assert.equal((await api('/api/snapshot',c)).status,403);}finally{denyHr=false;}});
   const c2=getCookie(await finish(await start()),S);
@@ -95,8 +102,8 @@ test('recruitment snapshot, same-origin and authenticated',async t=>{
 test('Web writes and CVs use the existing HR journal and fixed Google endpoints',async t=>{
  const original=globalThis.fetch;
  const HEADER=['Event ID','Applicant ID','Parent revision','Part index','Part count','Payload JSON','Recorded UTC','Schema'];
- const sourceId='1A6BOYXn75BYGVX6fLiTKoAWfh5uqYSxINWee0YwhD3o';
- const hrId='1gHAXQEa41iywlAP8K-qel2u5LVY01XWUYIe68r1w2lg';
+ const sourceId=env.HR_SOURCE_SPREADSHEET_ID;
+ const hrId=env.HR_RECORDS_SPREADSHEET_ID;
  const app='M-11111111-1111-4111-8111-111111111111';
  const uid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
  const cvId='mockPrivateCv12345',formCvId='mockOriginalCv12345';

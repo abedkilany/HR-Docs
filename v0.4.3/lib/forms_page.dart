@@ -33,11 +33,21 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     super.initState();
     _storeReady = widget.store.loaded && !widget.store.readOnly;
     widget.store.addListener(_onStoreChanged);
-    refreshTimer=Timer.periodic(const Duration(seconds:30),(_){if(mounted&&api.available&&!busy)load();});
-    if (api.available) load();
+    refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && api.available && !busy) load();
+    });
+    if (api.available && _storeReady) load();
   }
 
-  void _onStoreChanged(){final ready=widget.store.loaded&&!widget.store.readOnly;if(ready&&!_storeReady&&api.available&&!busy){_storeReady=true;load();}else if(!ready){_storeReady=false;}}
+  void _onStoreChanged() {
+    final ready = widget.store.loaded && !widget.store.readOnly;
+    if (ready && !_storeReady && api.available && !busy) {
+      _storeReady = true;
+      load();
+    } else if (!ready) {
+      _storeReady = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -48,7 +58,8 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   }
 
   Future<void> load() async {
-    if(busy)return;
+    if (busy || !widget.store.loaded || widget.store.readOnly || !api.available)
+      return;
     setState(() => busy = true);
     try {
       final r = await api.get('staff/forms'), i = await api.get('staff/inbox');
@@ -61,10 +72,13 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
         });
       }
       if (widget.store.loaded && !widget.store.readOnly) {
-        for (final item in items.where((x) => s(x['converted_application_id']).isEmpty)) {
+        for (final item in items.where(
+          (x) => s(x['converted_application_id']).isEmpty,
+        )) {
           await convertSubmission(item);
         }
-      }    } catch (e) {
+      }
+    } catch (e) {
       if (mounted) setState(() => error = s(e));
     } finally {
       if (mounted) setState(() => busy = false);
@@ -233,7 +247,31 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                         subtitle: text(
                           '${item['submitted_at']} · ${item['form_id']}',
                         ),
-                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [if(s(item['converted_application_id']).isNotEmpty) const Icon(Icons.check_circle_outline,color:Colors.green) else converting.contains(s(item['id']))?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.hourglass_top),IconButton(tooltip:t('View application','عرض الطلب'),onPressed:()=>viewSubmission(item),icon:const Icon(Icons.chevron_right))]),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (s(item['converted_application_id']).isNotEmpty)
+                              const Icon(
+                                Icons.check_circle_outline,
+                                color: Colors.green,
+                              )
+                            else
+                              converting.contains(s(item['id']))
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.hourglass_top),
+                            IconButton(
+                              tooltip: t('View application', 'عرض الطلب'),
+                              onPressed: () => viewSubmission(item),
+                              icon: const Icon(Icons.chevron_right),
+                            ),
+                          ],
+                        ),
                         onTap: () => viewSubmission(item),
                       ),
                   ],
@@ -244,45 +282,177 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   }
 
   Future<void> openApplicant(String id) async {
-    final record = widget.store.records[id] ?? widget.store.pending.where((e)=>e['applicant']==id).map((e)=>e['record'] as Record).firstOrNull;
-    if(record==null){await widget.store.sync();}
-    final found=widget.store.records[id];
-    if(found==null){if(mounted)setState(()=>error=t('The HR record is not available. Refresh and retry.','سجل HR غير متاح. حدّث البيانات وأعد المحاولة.'));return;}
-    final revision=widget.store.revisions[id]??'';
-    if(mounted)showDialog<void>(context:context,builder:(_)=>ProfileEditor(store:widget.store,record:copyRecord(found),revision:revision,onClosed:()=>Navigator.of(context).pop()));
+    final record =
+        widget.store.records[id] ??
+        widget.store.pending
+            .where((e) => e['applicant'] == id)
+            .map((e) => e['record'] as Record)
+            .firstOrNull;
+    if (record == null) {
+      await widget.store.sync();
+    }
+    final found = widget.store.records[id];
+    if (found == null) {
+      if (mounted)
+        setState(
+          () => error = t(
+            'The HR record is not available. Refresh and retry.',
+            'سجل HR غير متاح. حدّث البيانات وأعد المحاولة.',
+          ),
+        );
+      return;
+    }
+    final revision = widget.store.revisions[id] ?? '';
+    if (mounted)
+      showDialog<void>(
+        context: context,
+        builder: (_) => ProfileEditor(
+          store: widget.store,
+          record: copyRecord(found),
+          revision: revision,
+          onClosed: () => Navigator.of(context).pop(),
+        ),
+      );
   }
 
   Future<void> convertSubmission(Record item) async {
-    final submissionId=s(item['id']); if(submissionId.isEmpty)return;
-    final applicantId='M-$submissionId';
-    setState(()=>converting.add(submissionId));
-    try{
-      final existing=widget.store.records[applicantId];
-      if(existing==null){
-        if(widget.store.readOnly||!widget.store.loaded)throw StateError(t('Connect and synchronize the HR workspace first.','اتصل بمساحة HR وأكمل المزامنة أولاً.'));
-        final definition=item['form'] is Map?item['form'] as Record:<String,dynamic>{};
-        final questions=(definition['questions'] as List? ?? const []).whereType<Map>().map((q)=>Map<String,dynamic>.from(q)).toList();
-        final values=item['answers'] is Map?item['answers'] as Record:<String,dynamic>{};
-        String answer(RegExp pattern)=>questions.where((q)=>pattern.hasMatch('${q['label_en']} ${q['label_ar']}')).map((q){final value=values[s(q['id'])];if(value is Map)return 'https://drive.google.com/file/d/${s(value['id'])}/view';if(value is List)return value.map((v)=>s(v)).join(', ');final raw=s(value);if(['choice','select'].contains(q['type'])){final option=(q['options'] as List? ?? const []).whereType<Map>().where((o)=>s(o['id'])==raw).firstOrNull;return option==null?raw:s(option[widget.store.ar?'ar':'en']);}return raw;}).firstOrNull??'';
-        var name=answer(RegExp(r'full\s*name|applicant\s*name|^\s*name\s|الاسم',caseSensitive:false));
-        if(name.trim().isEmpty){for(final q in questions){if(q['type']=='text'&&s(values[s(q['id'])]).trim().isNotEmpty){name=s(values[s(q['id'])]).trim();break;}}}
-        if(name.trim().isEmpty)name=s(item['reference']);
-        final answers=<List<String>>[];final cv=<String>[];
-        for(final q in questions){final value=values[s(q['id'])];if(value==null||value=='')continue;String rendered;if(value is Map){final id=s(value['id']);rendered=id.isEmpty?'': 'https://drive.google.com/file/d/$id/view';if(RegExp(r'cv|resume|السيرة الذاتية',caseSensitive:false).hasMatch('${q['label_en']} ${q['label_ar']}')&&rendered.isNotEmpty)cv.add(rendered);}else if(value is List){rendered=value.join(', ');}else{rendered=s(value);if(['choice','select'].contains(q['type'])){final option=(q['options'] as List? ?? const []).whereType<Map>().where((o)=>s(o['id'])==rendered).firstOrNull;if(option!=null)rendered=s(option[widget.store.ar?'ar':'en']);}}
-          if(rendered.isNotEmpty)answers.add(['${s(q['label_en'])} / ${s(q['label_ar'])}',rendered]);}
-        final date=s(item['submitted_at']).isEmpty?DateTime.now():DateTime.tryParse(s(item['submitted_at']))??DateTime.now();
-        final record=<String,dynamic>{'id':applicantId,'source':'portal','sourceRef':s(item['reference']),'en':name,'ar':answer(RegExp(r'arabic\s*name|الاسم\s*بالعربية')),'dep':_department(answer(RegExp(r'department|position|job|القسم|الوظيفة'))),'phone':answer(RegExp(r'phone|mobile|هاتف|جوال')),'email':answer(RegExp(r'e-?mail|البريد')),'date':isoDate(date),'state':'new','expected':answer(RegExp(r'expected\s*salary|الراتب المتوقع')),'answers':answers,'cvLinks':cv,'history':[],'matches':[]};
-        widget.store.enqueue(record,'');
-        final deadline=DateTime.now().add(const Duration(seconds:75));
-        while(widget.store.isPending(applicantId)&&widget.store.error.isEmpty&&DateTime.now().isBefore(deadline)){if(!widget.store.busy)await widget.store.sync();await Future<void>.delayed(const Duration(milliseconds:200));}
-        if(widget.store.isPending(applicantId)||widget.store.hasConflict(applicantId)||!widget.store.records.containsKey(applicantId))throw StateError(widget.store.error.isEmpty?t('Google did not confirm the HR record. Retry after synchronization.','لم تؤكد Google حفظ سجل HR. أعد المحاولة بعد المزامنة.'):widget.store.error);
+    final submissionId = s(item['id']);
+    if (submissionId.isEmpty) return;
+    final applicantId = 'M-$submissionId';
+    setState(() => converting.add(submissionId));
+    try {
+      final existing = widget.store.records[applicantId];
+      if (existing == null) {
+        if (widget.store.readOnly || !widget.store.loaded)
+          throw StateError(
+            t(
+              'Connect and synchronize the HR workspace first.',
+              'اتصل بمساحة HR وأكمل المزامنة أولاً.',
+            ),
+          );
+        final definition = item['form'] is Map
+            ? item['form'] as Record
+            : <String, dynamic>{};
+        final questions = (definition['questions'] as List? ?? const [])
+            .whereType<Map>()
+            .map((q) => Map<String, dynamic>.from(q))
+            .toList();
+        final values = item['answers'] is Map
+            ? item['answers'] as Record
+            : <String, dynamic>{};
+        String fieldAnswer(String key) =>
+            formFieldAnswer(definition, values, key, arabic: widget.store.ar);
+
+        final name = fieldAnswer('full_name').trim().isEmpty
+            ? s(item['reference'])
+            : fieldAnswer('full_name').trim();
+        final answers = <List<String>>[];
+        final cv = <String>[];
+        for (final q in questions) {
+          final value = values[s(q['id'])];
+          if (value == null || value == '') continue;
+          String rendered;
+          if (value is Map) {
+            final id = s(value['id']);
+            rendered = id.isEmpty
+                ? ''
+                : 'https://drive.google.com/file/d/$id/view';
+            if (q['field_key'] == 'cv' && rendered.isNotEmpty) cv.add(rendered);
+          } else if (value is List) {
+            rendered = value.join(', ');
+          } else {
+            rendered = s(value);
+            if (['choice', 'select'].contains(q['type'])) {
+              final option = (q['options'] as List? ?? const [])
+                  .whereType<Map>()
+                  .where((o) => s(o['id']) == rendered)
+                  .firstOrNull;
+              if (option != null)
+                rendered = s(option[widget.store.ar ? 'ar' : 'en']);
+            }
+          }
+          if (rendered.isNotEmpty)
+            answers.add([
+              '${s(q['label_en'])} / ${s(q['label_ar'])}',
+              rendered,
+            ]);
+        }
+        final date = s(item['submitted_at']).isEmpty
+            ? DateTime.now()
+            : DateTime.tryParse(s(item['submitted_at'])) ?? DateTime.now();
+        final record = <String, dynamic>{
+          'id': applicantId,
+          'source': 'portal',
+          'sourceRef': s(item['reference']),
+          'en': name,
+          'ar': fieldAnswer('arabic_name').trim().isEmpty
+              ? name
+              : fieldAnswer('arabic_name').trim(),
+          'dep': _department(fieldAnswer('department')),
+          'phone': fieldAnswer('phone'),
+          'email': fieldAnswer('email'),
+          'date': isoDate(date),
+          'state': 'new',
+          'expected': fieldAnswer('expected_salary'),
+          'residence': fieldAnswer('residence'),
+          'experience': fieldAnswer('experience'),
+          'employmentStatus': fieldAnswer('employment_status'),
+          'answers': answers,
+          'cvLinks': cv,
+          'history': [],
+          'matches': [],
+        };
+        widget.store.enqueue(record, '');
+        final deadline = DateTime.now().add(const Duration(seconds: 75));
+        while (widget.store.isPending(applicantId) &&
+            widget.store.error.isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          if (!widget.store.busy) await widget.store.sync();
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        if (widget.store.isPending(applicantId) ||
+            widget.store.hasConflict(applicantId) ||
+            !widget.store.records.containsKey(applicantId))
+          throw StateError(
+            widget.store.error.isEmpty
+                ? t(
+                    'Google did not confirm the HR record. Retry after synchronization.',
+                    'لم تؤكد Google حفظ سجل HR. أعد المحاولة بعد المزامنة.',
+                  )
+                : widget.store.error,
+          );
       }
-      await api.post('staff/submissions/$submissionId/converted',{'applicant_id':applicantId});
-      item['converted_application_id']=applicantId;
-    }catch(e){if(mounted)setState(()=>error=s(e));}finally{if(mounted)setState(()=>converting.remove(submissionId));}
+      await api.post('staff/submissions/$submissionId/converted', {
+        'applicant_id': applicantId,
+      });
+      item['converted_application_id'] = applicantId;
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    } finally {
+      if (mounted) setState(() => converting.remove(submissionId));
+    }
   }
 
-  String _department(String value){final x=value.toLowerCase();const aliases={'data':['data','إدخال البيانات'],'cash':['cash','كاشير'],'buy':['procurement','purchas','مشتريات'],'fresh':['fresh','طازج'],'market':['market','تسويق'],'warehouse':['warehouse','مستودع'],'manager':['manager','supervisor','إدارة'],'hr':['human resource','موارد بشرية'],'account':['account','محاسب'],'events':['event','فعاليات'],'sales':['sales','مبيعات']};for(final entry in aliases.entries){if(entry.value.any(x.contains))return entry.key;}return 'other';}
+  String _department(String value) {
+    final x = value.toLowerCase();
+    const aliases = {
+      'data': ['data', 'إدخال البيانات'],
+      'cash': ['cash', 'كاشير'],
+      'buy': ['procurement', 'purchas', 'مشتريات'],
+      'fresh': ['fresh', 'طازج'],
+      'market': ['market', 'تسويق'],
+      'warehouse': ['warehouse', 'مستودع'],
+      'manager': ['manager', 'supervisor', 'إدارة'],
+      'hr': ['human resource', 'موارد بشرية'],
+      'account': ['account', 'محاسب'],
+      'events': ['event', 'فعاليات'],
+      'sales': ['sales', 'مبيعات'],
+    };
+    for (final entry in aliases.entries) {
+      if (entry.value.any(x.contains)) return entry.key;
+    }
+    return 'other';
+  }
 
   Future<void> launchPublic(Uri uri) async {
     await showDialog<void>(
@@ -430,6 +600,22 @@ class _FormDraftDialogState extends State<FormDraftDialog> {
         if (i < 0) {
           list.add(q);
         } else {
+          final validOptions = ((q['options'] as List?) ?? const [])
+              .map((x) => s(x['id']))
+              .toSet();
+          for (final child
+              in list
+                  .where(
+                    (x) =>
+                        x['condition'] is Map &&
+                        x['condition']['question_id'] == q['id'],
+                  )
+                  .toList()) {
+            if (!['choice', 'select'].contains(q['type']) ||
+                !validOptions.contains(s(child['condition']['equals'])))
+              child.remove('condition');
+          }
+          if (!['choice', 'select'].contains(q['type'])) q.remove('options');
           list[i] = q;
         }
       });
@@ -515,9 +701,20 @@ class _FormDraftDialogState extends State<FormDraftDialog> {
                         icon: const Icon(Icons.edit_outlined),
                       ),
                       IconButton(
-                        onPressed: () => setState(
-                          () => (draft['questions'] as List).removeAt(i),
-                        ),
+                        onPressed: () => setState(() {
+                          final removed =
+                              (draft['questions'] as List).removeAt(i)
+                                  as Record;
+                          for (final child
+                              in (draft['questions'] as List).where(
+                                (x) =>
+                                    x is Map &&
+                                    x['condition'] is Map &&
+                                    x['condition']['question_id'] ==
+                                        removed['id'],
+                              ))
+                            (child as Map).remove('condition');
+                        }),
                         icon: const Icon(Icons.delete_outline),
                       ),
                     ],
@@ -561,6 +758,7 @@ class QuestionDialog extends StatefulWidget {
 class _QuestionDialogState extends State<QuestionDialog> {
   late String type;
   late bool required;
+  late String fieldKey;
   late final id = s(widget.existing?['id']).isEmpty
       ? uuid()
       : s(widget.existing?['id']);
@@ -577,6 +775,9 @@ class _QuestionDialogState extends State<QuestionDialog> {
         ? 'text'
         : s(widget.existing?['type']);
     required = widget.existing?['required'] != false;
+    fieldKey = s(widget.existing?['field_key']).isEmpty
+        ? 'custom'
+        : s(widget.existing?['field_key']);
     final opts = (widget.existing?['options'] as List?) ?? [];
     rawOptions.text = opts.map((o) => '${o['en']} | ${o['ar']}').join('\n');
     final cond = widget.existing?['condition'];
@@ -603,9 +804,20 @@ class _QuestionDialogState extends State<QuestionDialog> {
           in rawOptions.text.split('\n').where((x) => x.trim().isNotEmpty)) {
         final parts = line.split('|');
         final old = (widget.existing?['options'] as List?) ?? [];
-        final i = opts.length;
         opts.add({
-          'id': i < old.length ? s(old[i]['id']) : uuid(),
+          'id':
+              old
+                  .where(
+                    (o) =>
+                        s(o['en']).trim() == parts.first.trim() &&
+                        s(o['ar']).trim() ==
+                            (parts.length > 1
+                                ? parts.skip(1).join('|').trim()
+                                : parts.first.trim()),
+                  )
+                  .map((o) => s(o['id']))
+                  .firstOrNull ??
+              uuid(),
           'en': parts.first.trim(),
           'ar': parts.length > 1
               ? parts.skip(1).join('|').trim()
@@ -633,6 +845,7 @@ class _QuestionDialogState extends State<QuestionDialog> {
       'label_en': en.text.trim(),
       'label_ar': arText.text.trim(),
       'required': required,
+      'field_key': fieldKey,
       ...(opts.isNotEmpty ? {'options': opts} : {}),
       if (condition != null) 'condition': condition,
     };
@@ -700,6 +913,68 @@ class _QuestionDialogState extends State<QuestionDialog> {
                     DropdownMenuItem(value: e.key, child: Text(e.value)),
                 ],
                 onChanged: (v) => setState(() => type = v ?? 'text'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: fieldKey,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: t(
+                    'Applicant field (stable mapping)',
+                    'حقل المتقدم (ربط ثابت)',
+                  ),
+                ),
+                items: [
+                  DropdownMenuItem(
+                    value: 'custom',
+                    child: Text(t('Custom answer', 'إجابة مخصصة')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'full_name',
+                    child: Text(t('Full name', 'الاسم الكامل')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'arabic_name',
+                    child: Text(t('Arabic name', 'الاسم بالعربية')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'department',
+                    child: Text(t('Department', 'القسم')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'phone',
+                    child: Text(t('Phone', 'الهاتف')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'email',
+                    child: Text(t('Email', 'البريد الإلكتروني')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'residence',
+                    child: Text(t('Residence', 'السكن')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'experience',
+                    child: Text(t('Experience', 'الخبرة')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'employment_status',
+                    child: Text(t('Employment status', 'الوضع الوظيفي')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'expected_salary',
+                    child: Text(t('Expected salary', 'الراتب المتوقع')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'cv',
+                    child: Text(t('CV attachment', 'مرفق السيرة الذاتية')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'documents',
+                    child: Text(t('Other documents', 'مستندات أخرى')),
+                  ),
+                ],
+                onChanged: (v) => setState(() => fieldKey = v ?? 'custom'),
               ),
               if (['choice', 'select'].contains(type)) ...[
                 const SizedBox(height: 10),
@@ -802,18 +1077,20 @@ class PublicFormApp extends StatelessWidget {
 }
 
 class PublicFormPage extends StatefulWidget {
-  const PublicFormPage({super.key, required this.formId});
+  const PublicFormPage({super.key, required this.formId, this.api});
   final String formId;
+  final FormsApi? api;
   @override
   State<PublicFormPage> createState() => _PublicFormPageState();
 }
 
 class _PublicFormPageState extends State<PublicFormPage> {
-  final api = FormsApi();
+  late final api = widget.api ?? FormsApi();
   Record? publication;
   final answers = <String, dynamic>{}, uploads = <String, XFile>{};
   bool busy = false, ar = true, done = false;
   String error = '', reference = '', requestKey = uuid();
+  String? pendingLanguage;
   Record get form => publication!['form'] as Record;
   String t(String e, String a) => ar ? a : e;
   @override
@@ -848,6 +1125,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
         }
       }
       requestKey = uuid();
+      pendingLanguage = null;
       error = '';
     });
   }
@@ -880,6 +1158,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
         uploads[s(q['id'])] = f;
         answers[s(q['id'])] = {'id': id};
         requestKey = uuid();
+        pendingLanguage = null;
         error = '';
       });
       pendingFiles[s(q['id'])] = {
@@ -910,12 +1189,13 @@ class _PublicFormPageState extends State<PublicFormPage> {
       }
     }
     setState(() => busy = true);
+    pendingLanguage ??= ar ? 'ar' : 'en';
     try {
       final r = await api.post(
         'public/forms/${form['id']}/versions/${publication!['version_id']}/submit',
         {
           'request_key': requestKey,
-          'language': ar ? 'ar' : 'en',
+          'language': pendingLanguage,
           'answers': answers,
           'files': pendingFiles.values.toList(),
         },
@@ -1007,92 +1287,107 @@ class _PublicFormPageState extends State<PublicFormPage> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    return Scaffold(
-      backgroundColor: const Color(0xfff5f6f8),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 780),
-            child: Padding(
-              padding: EdgeInsets.all(width < 600 ? 16 : 32),
-              child: Card(
+    return Directionality(
+      textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        backgroundColor: const Color(0xfff5f6f8),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
                 child: Padding(
-                  padding: EdgeInsets.all(width < 600 ? 20 : 32),
-                  child: publication == null
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (error.isEmpty)
-                              const CircularProgressIndicator()
-                            else
-                              Text(error),
-                          ],
-                        )
-                      : done
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.check_circle_outline,
-                              color: Colors.green,
-                              size: 52,
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              t('Application received', 'تم استلام الطلب'),
-                              style: Theme.of(context).textTheme.headlineSmall,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(t('Reference number', 'الرقم المرجعي')),
-                            SelectableText(
-                              reference,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: TextButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => setState(() => ar = !ar),
-                                child: Text(ar ? 'English' : 'العربية'),
-                              ),
-                            ),
-                            Text(
-                              s(form[ar ? 'title_ar' : 'title_en']),
-                              style: Theme.of(context).textTheme.headlineSmall,
-                            ),
-                            const SizedBox(height: 18),
-                            for (final q
-                                in (form['questions'] as List).cast<Record>())
-                              if (visible(q))
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 16),
-                                  child: field(q),
+                  padding: EdgeInsets.all(width < 600 ? 16 : 32),
+                  child: Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(width < 600 ? 20 : 32),
+                      child: publication == null
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (error.isEmpty)
+                                  const CircularProgressIndicator()
+                                else
+                                  Text(error),
+                              ],
+                            )
+                          : done
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.check_circle_outline,
+                                  color: Colors.green,
+                                  size: 52,
                                 ),
-                            if (error.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Text(
-                                  error,
-                                  style: const TextStyle(color: Colors.red),
+                                const SizedBox(height: 14),
+                                Text(
+                                  t('Application received', 'تم استلام الطلب'),
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.headlineSmall,
                                 ),
-                              ),
-                            FilledButton(
-                              onPressed: busy ? null : submit,
-                              child: Text(
-                                busy
-                                    ? t('Sending…', 'جارٍ الإرسال…')
-                                    : t('Submit application', 'إرسال الطلب'),
-                              ),
+                                const SizedBox(height: 8),
+                                Text(t('Reference number', 'الرقم المرجعي')),
+                                SelectableText(
+                                  reference,
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => setState(() => ar = !ar),
+                                    child: Text(ar ? 'English' : 'العربية'),
+                                  ),
+                                ),
+                                Text(
+                                  s(form[ar ? 'title_ar' : 'title_en']),
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.headlineSmall,
+                                ),
+                                const SizedBox(height: 18),
+                                for (final q
+                                    in (form['questions'] as List)
+                                        .cast<Record>())
+                                  if (visible(q))
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 16,
+                                      ),
+                                      child: field(q),
+                                    ),
+                                if (error.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: Text(
+                                      error,
+                                      style: const TextStyle(color: Colors.red),
+                                    ),
+                                  ),
+                                FilledButton(
+                                  onPressed: busy ? null : submit,
+                                  child: Text(
+                                    busy
+                                        ? t('Sending…', 'جارٍ الإرسال…')
+                                        : t(
+                                            'Submit application',
+                                            'إرسال الطلب',
+                                          ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                    ),
+                  ),
                 ),
               ),
             ),

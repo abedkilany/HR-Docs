@@ -12,6 +12,7 @@ class MemoryStore {
   async getPublication(formId) { return [...this.versions.values()].reverse().find(x => x.form_id === formId && x.active) ?? null; }
   async findRequest(key) { return this.requests.get(key) ?? null; }
   async reserveRequest(key, value) { if (!this.requests.has(key)) this.requests.set(key, structuredClone(value)); }
+  async updatePendingRequest(key, value) { if (this.requests.get(key)?.state !== 'pending') throw new Error('not pending'); this.requests.set(key, structuredClone(value)); }
   async completeRequest(key, value) { this.requests.set(key, structuredClone(value)); }
   async findOrCreateApplicantFolder(s, key) { return { id: key, name: s.reference }; }
   async upload(folder, file, index) { const found = this.uploads.find(x => x.folder === folder && x.index === index); if (found) return found; const result = { id: id(), name: file.name }; this.uploads.push({ ...result, folder, index }); return result; }
@@ -41,4 +42,37 @@ test('conversion receipts are durable and idempotent for the deterministic HR ap
   const applicant = `M-${submission.id}`, first = await service.markConverted(submission.id, applicant), second = await service.markConverted(submission.id, applicant);
   assert.equal(first.applicant_id, applicant); assert.equal(second.applicant_id, applicant); assert.equal(store.submissions.length, 1); assert.ok(store.submissions[0].converted_at);
   await assert.rejects(service.markConverted(submission.id, `M-${id()}`), e => e instanceof HttpError && e.code === 'SUBMISSION_ALREADY_CONVERTED');
+});
+test('condition graph rejects cycles and self-reference and saves parents before children', () => {
+  const f=form('Dependencies'), [parent,child]=f.questions;
+  f.questions=[child,parent]; validateForm(f); assert.deepEqual(f.questions.map(q=>q.id),[parent.id,child.id]);
+  f.questions[0].condition={question_id:f.questions[0].id,equals:f.questions[0].options[0].id};
+  assert.throws(()=>validateForm(f),e=>e.code==='SELF_CONDITION');
+  const cycle=form('Cycle'), [a,b]=cycle.questions; b.type='choice'; b.options=[{id:id(),en:'yes',ar:'نعم'}]; a.condition={question_id:b.id,equals:b.options[0].id}; b.condition={question_id:a.id,equals:a.options[0].id};
+  assert.throws(()=>validateForm(cycle),e=>e.code==='CONDITION_CYCLE');
+});
+test('stable applicant field keys are unique and independent of labels', () => {
+  const f=form('Mapping'); f.questions[0].field_key='department'; f.questions[0].label_en='Position'; f.questions[1].field_key='phone'; f.questions[1].label_en='Contact number';
+  assert.doesNotThrow(()=>validateForm(f)); f.questions[1].field_key='department';
+  assert.throws(()=>validateForm(f),e=>e.code==='DUPLICATE_FIELD_KEY');
+});
+test('inactive form versions reject submissions even after prior publication', async () => {
+  const store=new MemoryStore(), service=new FormService(store), f=form('Stopped'); f.questions=[f.questions[0]];
+  await service.saveDraft(f,'owner'); const active=await service.publish(f.id,true,'owner'); await service.publish(f.id,false,'owner');
+  await assert.rejects(service.submit(f.id,active.version_id,{request_key:id(),language:'en',answers:{[f.questions[0].id]:f.questions[0].options[0].id}}),e=>e.code==='FORM_NOT_FOUND');
+});
+test('completed retry returns the stored receipt after the form is unpublished', async () => {
+  const store=new MemoryStore(), service=new FormService(store), f=form('Stopped after receipt'); f.questions=[f.questions[0]];
+  await service.saveDraft(f,'owner'); const active=await service.publish(f.id,true,'owner'), payload={request_key:id(),language:'en',answers:{[f.questions[0].id]:f.questions[0].options[0].id}};
+  const first=await service.submit(f.id,active.version_id,payload); await service.publish(f.id,false,'owner');
+  const retry=await service.submit(f.id,active.version_id,payload);
+  assert.deepEqual(retry,first); assert.equal(store.submissions.length,1);
+  await assert.rejects(service.submit(f.id,active.version_id,{...payload,request_key:id()}),e=>e.code==='FORM_NOT_FOUND');
+});
+test('retry after receipt completion failure preserves timestamp and does not duplicate submission', async () => {
+  const store=new MemoryStore(), service=new FormService(store), f=form('Retry'); f.questions=[f.questions[0]];
+  const original=store.completeRequest.bind(store); let fail=true; store.completeRequest=async(...args)=>{if(fail){fail=false;throw new Error('synthetic completion outage');}return original(...args);};
+  await service.saveDraft(f,'owner'); const pub=await service.publish(f.id,true,'owner'),payload={request_key:id(),language:'en',answers:{[f.questions[0].id]:f.questions[0].options[0].id}};
+  await assert.rejects(service.submit(f.id,pub.version_id,payload),/synthetic completion outage/); const timestamp=store.requests.get(payload.request_key).submitted_at;
+  const result=await service.submit(f.id,pub.version_id,payload); assert.equal(result.id,store.submissions[0].id); assert.equal(store.submissions.length,1); assert.equal(store.submissions[0].submitted_at,timestamp); assert.equal(store.requests.get(payload.request_key).state,'complete');
 });
