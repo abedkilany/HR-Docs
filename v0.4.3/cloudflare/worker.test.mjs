@@ -57,15 +57,11 @@ test('legacy Cloudflare fetch compatibility and fail-closed upstream redirects',
  });
 });
 
-test('forms proxy keeps public requests same-origin and signs staff calls',async()=>{
- const original=globalThis.fetch,formsEnv={...env,HR_FORMS_ORIGIN:'https://forms.example.test',HR_FORMS_HMAC_SECRET:'unit-test-shared-secret-32-bytes'};
- const rejected=await worker.fetch(new Request(O+'/api/forms/staff/forms',{headers:{'X-HR-Request':'1'}}),formsEnv);assert.equal(rejected.status,401);
- const cross=await worker.fetch(new Request(O+'/api/forms/public/forms',{headers:{'X-HR-Request':'1',Origin:'https://attacker.example'}}),formsEnv);assert.equal(cross.status,403);
- const publicResponse=await worker.fetch(new Request(O+'/api/forms/public/forms',{headers:{'X-HR-Request':'1'}}),formsEnv);assert.equal(publicResponse.status,503);assert.equal((await publicResponse.json()).error,'forms_backend_unavailable');
- const auth=await start(),signed=await finish(auth),cookie=getCookie(signed,S),body=JSON.stringify({form:{id:'test'}});let observed;
- globalThis.fetch=async(url,init)=>{if(String(url)==='https://forms.example.test/api/staff/forms'){observed={url:String(url),init};return Response.json({status:'PASS',form:{id:'test'}},{status:201});}return original(url,init);};
- try{const response=await worker.fetch(new Request(O+'/api/forms/staff/forms',{method:'POST',headers:{Cookie:cookie,Origin:O,'X-HR-Request':'1','Content-Type':'application/json'},body}),formsEnv);assert.equal(response.status,201);assert.equal((await response.json()).form.id,'test');assert.equal(observed.init.redirect,'error');const ts=observed.init.headers['X-HR-Timestamp'],principal=observed.init.headers['X-HR-Principal'],signature=observed.init.headers['X-HR-Signature'],expected=(await crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',new TextEncoder().encode(formsEnv.HR_FORMS_HMAC_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']),new TextEncoder().encode(`${ts}\nPOST\n/api/staff/forms\n${principal}\n${body}`)));assert.equal(signature,Array.from(new Uint8Array(expected),b=>b.toString(16).padStart(2,'0')).join(''));}
- finally{globalThis.fetch=original;await req('/auth/logout','POST',cookie);}
+test('forms APIs stay same-origin, require the HR staff session, and do not call an external backend',async()=>{
+ const rejected=await worker.fetch(new Request(O+'/api/forms/staff/forms',{headers:{'X-HR-Request':'1'}}),env);assert.equal(rejected.status,401);
+ const cross=await worker.fetch(new Request(O+'/api/forms/public/forms',{headers:{'X-HR-Request':'1',Origin:'https://attacker.example'}}),env);assert.equal(cross.status,403);
+ const publicResponse=await worker.fetch(new Request(O+'/api/forms/public/forms',{headers:{'X-HR-Request':'1'}}),env);assert.equal(publicResponse.status,503);
+ assert.notEqual((await publicResponse.json()).error,'forms_backend_unavailable');
 });
 
 test('deployment origin, company name and sheet IDs come from Worker configuration',async()=>{

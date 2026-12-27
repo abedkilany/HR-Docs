@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ali-baba-hr-forms-hr-test",
+  "main": "forms_backend/src/worker.mjs",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "HR_APP_ORIGIN": "https://ali-baba-hr-forms-hr-test.alibabasupermarket13.workers.dev",
+    "HR_FORMS_PUBLIC_MAX_HITS": "60"
+  },
+  "d1_databases": [
+    {
+      "binding": "FORMS_DB",
+      "database_name": "ali-baba-hr-forms-hr-test",
+      "database_id": "3551bbd7-cd72-41ed-a6bd-b040ce68f6d6"
+    }
+  ],
+  "observability": { "enabled": false }
+}

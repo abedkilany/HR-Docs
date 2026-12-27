@@ -9,6 +9,11 @@ export class GoogleWorkspaceStore {
     if (![clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId].every(Boolean)) throw new Error('GOOGLE_OAUTH_CONFIGURATION_REQUIRED');
     return new GoogleWorkspaceStore({ clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId });
   }
+  static fromBindings(env, { fetchImpl = (...args) => globalThis.fetch(...args) } = {}) {
+    const clientId = env.GOOGLE_OAUTH_CLIENT_ID, clientSecret = env.GOOGLE_OAUTH_CLIENT_SECRET, refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN, rootFolderId = env.HR_FORMS_APPLICANTS_FOLDER_ID, spreadsheetId = env.HR_FORMS_DATABASE_SPREADSHEET_ID;
+    if (![clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId].every(Boolean)) throw new Error('GOOGLE_OAUTH_CONFIGURATION_REQUIRED');
+    return new GoogleWorkspaceStore({ clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId, fetchImpl });
+  }
   async accessToken() {
     if (this.token && this.tokenUntil > this.now() + 60_000) return this.token;
     if (!this.refreshing) this.refreshing = this.refreshAccessToken().finally(() => { this.refreshing = null; });
@@ -16,15 +21,20 @@ export class GoogleWorkspaceStore {
   }
   async refreshAccessToken() {
     let response;
-    try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: this.clientId, client_secret: this.clientSecret, refresh_token: this.refreshToken }), signal: AbortSignal.timeout(15_000), redirect: 'error' }); }
-    catch { throw new HttpError(503, 'GOOGLE_AUTH_UNAVAILABLE'); }
+    try { response = await this.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: this.clientId, client_secret: this.clientSecret, refresh_token: this.refreshToken }), signal: AbortSignal.timeout(15_000), redirect: 'manual' }); }
+    catch (error) { console.error('HR-TEST OAuth token request failed', error?.name ?? 'unknown', error?.cause?.code ?? 'no-cause-code', error?.message ?? 'no-message'); throw new HttpError(503, 'GOOGLE_AUTH_NETWORK_UNAVAILABLE'); }
     const value = await response.json().catch(() => ({}));
-    if (!response.ok || typeof value.access_token !== 'string' || !Number.isFinite(Number(value.expires_in))) throw new HttpError(503, value.error === 'invalid_grant' ? 'GOOGLE_REAUTHORIZATION_REQUIRED' : 'GOOGLE_AUTH_UNAVAILABLE');
+    if ([301, 302, 303, 307, 308].includes(response.status)) throw new HttpError(503, 'GOOGLE_AUTH_UNAVAILABLE');
+    if (!response.ok) throw new HttpError(503, value.error === 'invalid_grant' ? 'GOOGLE_REAUTHORIZATION_REQUIRED' : ['invalid_client', 'unauthorized_client'].includes(value.error) ? 'GOOGLE_OAUTH_CLIENT_REJECTED' : value.error === 'invalid_scope' ? 'GOOGLE_OAUTH_SCOPE_REJECTED' : 'GOOGLE_AUTH_UNAVAILABLE');
+    if (typeof value.access_token !== 'string' || !Number.isFinite(Number(value.expires_in))) throw new HttpError(503, 'GOOGLE_AUTH_RESPONSE_INVALID');
     this.token = value.access_token; this.tokenUntil = this.now() + Number(value.expires_in) * 1000; return this.token;
   }
   async call(url, { method = 'GET', body, contentType = 'application/json' } = {}) {
-    const response = await this.fetch(url, { method, headers: { authorization: `Bearer ${await this.accessToken()}`, accept: 'application/json', ...(body ? { 'content-type': contentType } : {}) }, ...(body ? { body } : {}), signal: AbortSignal.timeout(30_000), redirect: 'error' });
-    if (!response.ok) { if (response.status === 404) return null; throw new HttpError(503, 'GOOGLE_STORAGE_UNAVAILABLE'); }
+    let response;
+    try { response = await this.fetch(url, { method, headers: { authorization: `Bearer ${await this.accessToken()}`, accept: 'application/json', ...(body ? { 'content-type': contentType } : {}) }, ...(body ? { body } : {}), signal: AbortSignal.timeout(30_000), redirect: 'manual' }); }
+    catch (error) { console.error('HR-TEST Google API request failed', new URL(url).hostname, error?.name ?? 'unknown'); throw new HttpError(503, 'GOOGLE_STORAGE_UNAVAILABLE'); }
+    if ([301, 302, 303, 307, 308].includes(response.status)) throw new HttpError(503, 'GOOGLE_STORAGE_UNAVAILABLE');
+    if (!response.ok) { console.error('HR-TEST Google API response failed', new URL(url).hostname, response.status); if (response.status === 404) return null; throw new HttpError(503, 'GOOGLE_STORAGE_UNAVAILABLE'); }
     if (response.status === 204) return {};
     return response.json();
   }
@@ -63,7 +73,7 @@ export class GoogleWorkspaceStore {
         if (submissionMap.has(row[0]) || value.id !== row[0] || value.reference !== row[1] || value.form_id !== row[2] || value.version_id !== row[3] || !Array.isArray(value.attachments) || typeof value.applicant_folder_id !== 'string' || !value.applicant_folder_id) throw new Error();
         const publication = versions.slice(1).find(v => v[0] === value.form_id && v[1] === value.version_id);
         if (!publication) throw new Error();
-        const form = JSON.parse(publication[3]).form; validateAnswers(form, value.answers);
+        const form = JSON.parse(publication[3]).form; validateStoredSubmission(form, value);
         if (requestMap.size) { const receipt = [...requestMap.values()].find(r => r.submission_id === value.id); if (!receipt || receipt.state !== 'complete' || receipt.fingerprint == null) throw new Error(); }
         submissionMap.set(value.id, value);
       } catch { throw new HttpError(503, 'DATABASE_SUBMISSION_RECORD_INVALID'); }
@@ -125,4 +135,21 @@ export class GoogleWorkspaceStore {
   async listSubmissions() { const rows = await this.rows('Submissions'), found=new Set(), items=[]; for(const row of rows.slice(1).filter(r=>r[0])) { if(found.has(row[0])) throw new HttpError(503,'DUPLICATE_SUBMISSION_ROWS'); found.add(row[0]); let item; try { item=JSON.parse(row[4]); } catch { throw new HttpError(503,'SUBMISSION_RECORD_INVALID'); } if(item.id!==row[0]||item.reference!==row[1]||item.form_id!==row[2]||item.version_id!==row[3]) throw new HttpError(503,'SUBMISSION_RECORD_MISMATCH'); items.push(item); } return items; }
   async updateSubmission(submission) { const rows = await this.rows('Submissions'), matches=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===submission.id); if (matches.length!==1) throw new HttpError(503, matches.length?'DUPLICATE_SUBMISSION_ROWS':'SUBMISSION_RECORD_MISSING'); const i=matches[0].i; await this.replace('Submissions', i + 1, [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); const saved=await this.rows('Submissions'); if(JSON.stringify(saved[i])!==JSON.stringify([submission.id,submission.reference,submission.form_id,submission.version_id,JSON.stringify(submission)])) throw new HttpError(503,'SUBMISSION_UPDATE_UNCONFIRMED'); }
   serialise(work) { const result = this.serial.then(work, work); this.serial = result.catch(() => {}); return result; }
+}
+
+const STORED_ATTACHMENT_SENTINEL = '00000000-0000-4000-8000-000000000000';
+function validateStoredSubmission(form, submission) {
+  const answers = structuredClone(submission.answers), filesByQuestion = new Map(), fileIds = new Set();
+  for (const file of submission.attachments) {
+    const question = form.questions.find(item => item.id === file?.question_id && item.type === 'attachment');
+    if (!question || filesByQuestion.has(question.id) || fileIds.has(file.id) || !/^[-\w]{10,200}$/.test(file.id ?? '') || typeof file.name !== 'string' || typeof file.mime !== 'string') throw new Error();
+    filesByQuestion.set(question.id, file); fileIds.add(file.id);
+  }
+  for (const question of form.questions.filter(item => item.type === 'attachment')) {
+    const answer = answers?.[question.id], file = filesByQuestion.get(question.id);
+    if (answer == null || answer === '') { if (file) throw new Error(); continue; }
+    if (!answer || typeof answer !== 'object' || !file || answer.id !== file.id || answer.name !== file.name || answer.mime !== file.mime) throw new Error();
+    answers[question.id] = { id: STORED_ATTACHMENT_SENTINEL };
+  }
+  validateAnswers(form, answers);
 }

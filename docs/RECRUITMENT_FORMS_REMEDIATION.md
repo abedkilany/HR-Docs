@@ -1,47 +1,40 @@
-# Recruitment Forms Engineering Remediation
+# Recruitment forms engineering remediation and runtime status
 
-Review baseline: `965b82d4ee59ee7baeb4b344907d236549c5b977` on `feature/recruitment-forms-v1`.
-Remediation branch: `fix/recruitment-forms-engineering-remediation`.
+Review baseline: `965b82d4ee59ee7baeb4b344907d236549c5b977`.
+Current branch: `fix/recruitment-forms-engineering-remediation`, starting commit `44ae7142fbcb04d66b7755a147ebc9bf3dae8a52`.
 
-## Scope and changes
+## R01–R08 status carried forward
 
-- **R01 — Google Drive attachments:** Applicant folders are found or created under the configured Applicants parent using the stable request key. File app properties include a content key, and parent, MIME type, stable IDs, and Sheets writes are verified by read-back. Synthetic tests cover retries and duplicate detection. No real Drive folder or file was changed during this work.
-- **R02 — Google authentication:** The Node backend uses a coalesced OAuth refresh-token flow and keeps access tokens in process memory. Credentials are read from environment/secret-manager configuration and are not committed. The isolated live Google test below verified OAuth refresh and Drive/Sheets read-write access with synthetic data.
-- **R03 — Background synchronization:** The forms inbox worker remains mounted at the workspace level and polls every 30 seconds while the HR application is open. Applicant conversion uses a deterministic HR record ID, confirms the existing journal sync before acknowledging conversion, and retries pending work. It does not run while the desktop/web application is closed.
-- **R04 — Submission integrity:** Submissions reserve an idempotency receipt, verify Drive and Sheets writes, and only return success after the completion receipt is read back. Startup validates stored forms, publications, receipts, and submissions; pending partial submissions are allowed for retry. A completed retry returns its saved receipt even after the form is unpublished, while fresh requests are rejected. Sheets has no unique-key transaction here; operation is documented for one backend process. Recovery after restart depends on the client retrying with the original key and unchanged payload.
-- **R05 — Stable field mapping:** Questions have stable functional `field_key` values. HR name, department, phone, email, CV, and related mappings no longer depend on the translated label or order. Unmapped legacy custom questions keep their original question/answer data; HR fields require an administrator to assign the corresponding key.
-- **R06 — Conditional questions:** Backend validation rejects self-reference, cycles, unknown sources and invalid option IDs, and stores parent-before-child order. Builder edits and option deletion clear invalid dependent conditions. Synthetic graph and hidden-answer checks pass.
-- **R07 — Public form UI:** Long forms use a scrollable mobile layout and preserve answers, files, and the request key on submission failure. Arabic/English direction support remains. Widget tests cover a long Arabic form, retry, and language/direction switching. Browser acceptance tests were deferred; no browser-level result is claimed.
-- **R08 — Configuration independence:** Company title, feature flag, API/backend origin, OAuth values, and spreadsheet IDs are configurable. Current Ali Baba defaults remain in place for the existing deployment. No multi-tenant behavior was added.
+| Review item | Status | Current implementation |
+| --- | --- | --- |
+| R01 — Drive attachments | PASS | Stable request-key folders under configured Applicants; uploads are deduplicated by content hash and verified by Drive/Sheets read-back. |
+| R02 — Google authentication | PASS for HR-TEST | Company OAuth refresh credentials are encrypted Worker secrets. No credentials or tokens are committed. |
+| R03 — background synchronization | PASS in app scope | Existing workspace-level inbox synchronization remains; new forms API logic runs in Workers and is independent of a forms page lifecycle. |
+| R04 — submission integrity | PASS for HR-TEST | D1 coordination, stable idempotency, Google read-back, unpublished-form rejection, and retry after injected partial failure. |
+| R05 — stable field mapping | PASS | Fixed functional field keys remain independent of question labels and order. |
+| R06 — conditional questions | PASS | Dependency graph and option validation reject cycles, self-reference, invalid sources, and invalid option changes. |
+| R07 — public form UI | PASS in code; browser audit separate | Responsive scroll and answer preservation remain covered by targeted Flutter tests. No new browser claim is made here. |
+| R08 — configuration independence | PASS | Company and API settings remain configurable; test-only Worker points only to HR-TEST resources. |
 
-## Verification
+## Architecture correction
 
-Run from the indicated folders:
+Oracle was added in commit `c684d666c4a0a0355599e52f4f4c8534ad0fb745` on 2026-12-22 because the initial user brief requested an Oracle Cloud Server backend. It was a documented hosting plan for a Node service, not a deployed service. The approved architecture now runs backend/API/authentication in Cloudflare Workers. Google Sheets remains the employment data source and Google Drive the file store. D1 is used only for technical idempotency and recovery state; it stores no applicant content. No Durable Objects are used. The V0.4.3 Worker invokes the forms handler in-process, with no Oracle origin or proxy dependency.
+
+## HR-TEST live verification — 2026-12-27
+
+**Result: PASS for isolated Cloudflare and Google integration.** A separate `ali-baba-hr-forms-hr-test` Worker and D1 database were configured with only HR-TEST Google resources. The integration runner confirmed OAuth token refresh, Sheets header/read-back, independent form creation and publishing, PDF upload under the request folder, repeated submission idempotency, concurrent same-key requests, conflict rejection when the same key has changed data, recovery after a one-shot failure after Drive upload, and new-item visibility in the forms inbox. All records and files were synthetic.
+
+No production data or permissions were changed. No V0.5.0 files were touched. The integration result is not a production readiness claim. The HR-TEST fault-injection secret is temporary and must be removed after the run. This branch has not been merged to Main.
+
+## Focused regression checks
 
 | Check | Result |
 | --- | --- |
-| `forms_backend`: `npm test` | 22/22 passed with synthetic stores |
+| `forms_backend`: `npm test` | 29/29 passed |
 | `v0.4.3/cloudflare`: `node --test worker.test.mjs` | 38/38 passed |
-| `v0.4.3`: targeted `flutter analyze` | Passed |
-| `v0.4.3`: `flutter test --no-pub test/forms_mapping_test.dart test/public_form_ui_test.dart` | 3/3 passed |
-| `v0.4.3`: `Build_Web.ps1 -DeferBrowserTests` | Release Web build passed; browser tests deferred |
-| `git diff --check` | Passed |
+| `git diff --check` | passed |
+| HR-TEST live integration | PASS; synthetic Google Drive/Sheets and Worker calls only |
 
-Synthetic tests alone do not demonstrate successful Google Drive, Google Sheets, Oracle, Cloudflare deployment, or real HR journal integration. The isolated live Google evidence is recorded below.
+## Runtime and remaining boundaries
 
-## Live Google integration — 2026-12-27
-
-**Result: PASS for the isolated Google integration stage.** Existing OAuth client configuration was reused with the owner's consent, and the test refresh token remained in a dedicated Windows Credential Manager target. No credentials, tokens, or Google resource IDs were added to Git.
-
-- Created and verified the isolated `HR-TEST` Drive folder, its `Applicants` child, and the `HR-TEST Recruitment Database` spreadsheet. No existing sharing or permission settings were changed.
-- Wrote and read back the required Forms, Versions, Requests, and Submissions headers, plus the Windows app's `Form Responses 1` and `App Journal` headers.
-- Windows Debug connected and displayed `Google synced`. The test copy used a separate local workspace profile and test-only OAuth credential target.
-- Started the backend locally with process-only test environment values. Schema validation and a draft save/read-back succeeded against the HR-TEST spreadsheet.
-- A synthetic published form submission created an applicant folder under HR-TEST/Applicants, uploaded a PDF into that request folder, and read back the completed submission and attachment metadata from Google Sheets.
-- Fixed the attachment path to pass the complete applicant folder object to the Drive store. The focused domain suite passed 13/13 tests. Test PDF probes were kept inside the HR-TEST Applicants tree.
-
-No real applicant records were accessed or changed. V0.5.0 was not touched. This result does not cover Oracle deployment, Cloudflare, browser acceptance, or production.
-
-## Remaining integration stages
-
-Oracle Backend Integration is next. Oracle host details and secret-manager configuration must be restored or confirmed; the live service must use HR-TEST IDs and credentials only. Cloudflare and browser testing remain deferred. This branch is not production-ready and has not been merged.
+No HR Windows Debug/Hot Reload window was open in this session. Forms are currently enabled in the deployed Web workspace only. The source-only app Worker now calls the forms handler in-process, but its separate deployment config must still supply an approved D1 binding and scoped Google secrets. That Worker was not deployed because the existing app Worker is outside the allowed HR-TEST boundary. The isolated Forms Worker/backend integration and Flutter widget regressions passed, but the full Flutter app-to-Worker journey has not been exercised. No Production rollout or V0.5.0 change is included.

@@ -73,17 +73,27 @@ export function decodeUpload(file) {
 }
 
 export class FormService {
-  constructor(store) { this.store = store; this.submitLock = Promise.resolve(); }
+  constructor(store, { requestCoordinator = null, afterUpload = null } = {}) { this.store = store; this.requestCoordinator = requestCoordinator; this.afterUpload = afterUpload; this.submitLock = Promise.resolve(); }
   serial(work) { const run = this.submitLock.then(work, work); this.submitLock = run.catch(() => {}); return run; }
   async list() { return this.store.listForms(); }
   async getPublic(formId) { const publication = await this.store.getPublication(formId); if (!publication?.active) throw new HttpError(404, 'FORM_NOT_FOUND'); return publication; }
   async saveDraft(form, actor) { validateForm(form); const current = await this.store.getDraft(form.id); const next = { ...form, updated_at: new Date().toISOString(), updated_by: actor }; await this.store.saveDraft(next); return next; }
   async copyForm(formId, actor) { const source = await this.store.getDraft(formId); if (!source) throw new HttpError(404, 'FORM_NOT_FOUND'); const copy = structuredClone(source), questionIds = new Map(copy.questions.map(q => [q.id, id()])), optionIds = new Map(copy.questions.flatMap(q => (q.options ?? []).map(o => [o.id, id()]))); copy.id = id(); copy.title_en += ' (Copy)'; copy.questions = copy.questions.map(q => ({ ...q, id: questionIds.get(q.id), options: q.options?.map(o => ({ ...o, id: optionIds.get(o.id) })), ...(q.condition ? { condition: { ...q.condition, question_id: questionIds.get(q.condition.question_id), equals: optionIds.get(q.condition.equals) ?? q.condition.equals } } : {}) })); copy.updated_by = actor; await this.store.saveDraft(copy); return copy; }
   publish(formId, active, actor) { return this.serial(async () => { const draft = await this.store.getDraft(formId); if (!draft) throw new HttpError(404, 'FORM_NOT_FOUND'); validateForm(draft); const version = id(); const publication = { form_id: formId, version_id: version, active: !!active, form: structuredClone(draft), published_at: new Date().toISOString(), published_by: actor }; await this.store.publish(publication); return publication; }); }
-  submit(formId, versionId, payload) { return this.serial(() => this.submitOnce(formId, versionId, payload)); }
+  submit(formId, versionId, payload) {
+    if (!this.requestCoordinator) return this.serial(() => this.submitOnce(formId, versionId, payload));
+    return this.submitOnce(formId, versionId, payload);
+  }
   async submitOnce(formId, versionId, { request_key, language, answers, files = [] }) {
     if (!UUID.test(request_key ?? '') || !['ar', 'en'].includes(language) || !Array.isArray(files) || files.length > 12) throw new HttpError(400, 'INVALID_SUBMISSION');
     const decoded = files.map(decodeUpload), fingerprint = digest({ formId, versionId, language, answers, files: decoded.map(f => ({ id: f.id, question_id: f.question_id, name: f.name, mime: f.mime, sha256: createHash('sha256').update(f.bytes).digest('hex') })) });
+    if (this.requestCoordinator) return this.requestCoordinator.run(request_key, fingerprint, () => ({ fingerprint, state: 'pending', submission_id: id(), reference: `HR-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`, submitted_at: new Date().toISOString() }), request => this.submitReserved(formId, versionId, { request_key, language, answers }, decoded, fingerprint, request));
+    const prior = await this.store.findRequest(request_key);
+    if (prior && prior.fingerprint !== fingerprint) throw new HttpError(409, 'REQUEST_KEY_CONFLICT');
+    if (prior?.state === 'complete') return prior.result;
+    return this.submitReserved(formId, versionId, { request_key, language, answers }, decoded, fingerprint, prior);
+  }
+  async submitReserved(formId, versionId, { request_key, language, answers }, decoded, fingerprint, reserved) {
     let prior = await this.store.findRequest(request_key);
     if (prior && prior.fingerprint !== fingerprint) throw new HttpError(409, 'REQUEST_KEY_CONFLICT');
     if (prior?.state === 'complete') return prior.result;
@@ -93,7 +103,7 @@ export class FormService {
     const attachmentsByQuestion = new Map();
     for (const file of decoded) { const question = publication.form.questions.find(q => q.id === file.question_id && q.type === 'attachment'); if (!question || attachmentsByQuestion.has(question.id)) throw new HttpError(400, 'INVALID_ATTACHMENT_QUESTION'); attachmentsByQuestion.set(question.id, file); if (answers[question.id]?.id !== file.id) throw new HttpError(400, 'ATTACHMENT_ANSWER_MISMATCH'); }
     for (const q of publication.form.questions) if (q.type === 'attachment' && answers[q.id] != null && answers[q.id] !== '' && !attachmentsByQuestion.has(q.id)) throw new HttpError(400, 'ATTACHMENT_MISSING');
-    let request = prior;
+    let request = prior ?? reserved;
     if (!request) {
       const candidate = { fingerprint, state: 'pending', submission_id: id(), reference: `HR-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`, submitted_at: new Date().toISOString() };
       await this.store.reserveRequest(request_key, candidate);
@@ -101,6 +111,10 @@ export class FormService {
       if (!prior || prior.fingerprint !== fingerprint || prior.state !== 'pending' || !UUID.test(prior.submission_id ?? '') || typeof prior.reference !== 'string') throw new HttpError(503, 'REQUEST_RESERVATION_UNCONFIRMED');
       request = prior;
     }
+    if (!prior) await this.store.reserveRequest(request_key, request);
+    prior = await this.store.findRequest(request_key);
+    if (!prior || prior.fingerprint !== fingerprint || !UUID.test(prior.submission_id ?? '') || typeof prior.reference !== 'string') throw new HttpError(503, 'REQUEST_RESERVATION_UNCONFIRMED');
+    request = prior;
     if (!request.submitted_at) { request = { ...request, submitted_at: new Date().toISOString() }; await this.store.updatePendingRequest(request_key, request); }
     const submission = { id: request.submission_id, reference: request.reference, form_id: formId, version_id: versionId, language, form: structuredClone(publication.form), answers, submitted_at: request.submitted_at };
     const folder = await this.store.findOrCreateApplicantFolder(submission, request_key);
@@ -112,6 +126,7 @@ export class FormService {
     for (const q of publication.form.questions) if (q.type === 'attachment' && storedAnswers[q.id]?.id) storedAnswers[q.id] = driveByClientId.get(storedAnswers[q.id].id);
     submission.answers = storedAnswers;
     submission.attachments = attachments;
+    await this.afterUpload?.({ request_key, submission_id: submission.id });
     const stillActive = await this.store.getVersion(formId, versionId);
     if (!stillActive?.active) throw new HttpError(404, 'FORM_NOT_FOUND');
     await this.store.saveSubmission(submission);

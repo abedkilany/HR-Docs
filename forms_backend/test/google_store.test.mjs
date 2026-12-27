@@ -101,3 +101,16 @@ test('startup integrity validation accepts a pending partial submission for idem
   }});
   assert.equal(await store.validateSchema(), true);
 });
+
+test('startup integrity validation accepts persisted Drive IDs for attachment answers', async () => {
+  const formId='11111111-1111-4111-8111-111111111111', versionId='22222222-2222-4222-8222-222222222222', questionId='33333333-3333-4333-8333-333333333333', submissionId='44444444-4444-4444-8444-444444444444', requestKey='55555555-5555-4555-8555-555555555555';
+  const form={id:formId,title_en:'CV',title_ar:'السيرة',questions:[{id:questionId,type:'attachment',label_en:'CV',label_ar:'السيرة',required:true,field_key:'cv'}]};
+  const publication={form_id:formId,version_id:versionId,active:true,form};
+  const file={id:'driveFileABC123',name:'cv.pdf',mime:'application/pdf',question_id:questionId,parents:['driveFolderABC123']};
+  const result={id:submissionId,reference:'HR-2026-TEST',submitted_at:'2026-12-27T00:00:00.000Z'};
+  const submission={id:submissionId,reference:result.reference,form_id:formId,version_id:versionId,language:'en',form,answers:{[questionId]:file},attachments:[file],applicant_folder_id:'driveFolderABC123',submitted_at:result.submitted_at};
+  const receipt={fingerprint:'a'.repeat(64),state:'complete',submission_id:submissionId,reference:result.reference,submitted_at:result.submitted_at,result};
+  const data={Forms:[['Form ID','Draft JSON']],Versions:[['Form ID','Version ID','Active','Publication JSON'],[formId,versionId,'true',JSON.stringify(publication)]],Requests:[['Request Key','Receipt JSON'],[requestKey,JSON.stringify(receipt)]],Submissions:[['Submission ID','Reference','Form ID','Version ID','Submission JSON'],[submissionId,result.reference,formId,versionId,JSON.stringify(submission)]]};
+  const store=new GoogleWorkspaceStore({clientId:'id',clientSecret:'secret',refreshToken:'refresh',rootFolderId:'root',spreadsheetId:'db',fetchImpl:async input=>{const url=new URL(input);if(url.hostname==='oauth2.googleapis.com')return Response.json({access_token:'token',expires_in:3600});const tab=decodeURIComponent(url.pathname).match(/'([^']+)'/)?.[1];return Response.json({values:data[tab]});}});
+  assert.equal(await store.validateSchema(),true);
+});

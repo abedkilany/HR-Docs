@@ -1,3 +1,4 @@
+import { handleFormsRequest } from '../../forms_backend/src/worker.mjs';
 // V0.4.3 authenticated HR API; deployment values are supplied through Worker configuration.
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets';
 const SESSION = '__Host-ali-hr-session', ATTEMPT = '__Host-ali-hr-oauth';
@@ -260,29 +261,16 @@ async function appLogout(req,env){
  const sid=cookie(req,SESSION);if(valid(sid))await remove(env,await hash(sid));
  return json({connected:false},200,[cookieHeader(SESSION,'',0),cookieHeader(ATTEMPT,'',0)]);
 }
-async function formsProxy(req,env,url,staff){
+async function formsRoute(req,env,url,staff){
  requireAppRequest(req,env);
- if(!['GET','POST'].includes(req.method))throw new Failure(405,'method_not_allowed');
- const route=url.pathname.replace(/^\/api\/forms\/(?:staff|public)/,'');
- if(staff&&!['/forms','/inbox'].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/copy|\/publish)?$/.test(route)&&!/^\/submissions\/[0-9a-f-]{36}\/converted$/.test(route))throw new Failure(404,'not_found');
- if(!staff&&!['/forms',''].includes(route)&&!/^\/forms\/[0-9a-f-]{36}(?:\/versions\/[0-9a-f-]{36}\/submit)?$/.test(route))throw new Failure(404,'not_found');
  let current=null;if(staff){current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');}
- let payload='',parsed;
- if(req.method==='POST'){
-  if(!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))throw new Failure(415,'invalid_content_type');
-  if(Number(req.headers.get('Content-Length')||0)>15*1024*1024)throw new Failure(413,'payload_too_large');
-  try{parsed=JSON.parse(dec.decode(await boundedBytes(req.body,15*1024*1024)));payload=JSON.stringify(parsed);}catch(e){if(e instanceof Failure)throw e;throw new Failure(400,'invalid_json');}
- }
- let upstream;try{upstream=new URL(env.HR_FORMS_ORIGIN);if(upstream.protocol!=='https:'||upstream.username||upstream.password||upstream.search||upstream.hash)throw new Error();}catch{throw new Failure(503,'forms_backend_not_configured');}
- upstream.pathname=`/api/${staff?'staff':'public'}${route}`;upstream.search=url.search;
- const headers={Accept:'application/json'};if(req.method==='POST')headers['Content-Type']='application/json';
- if(staff){if(!env.HR_FORMS_HMAC_SECRET||env.HR_FORMS_HMAC_SECRET.length<32)throw new Failure(503,'forms_backend_not_configured');const timestamp=String(now()),principal=current.user.emailAddress;if(typeof principal!=='string'||principal.length>180)throw new Failure(403,'invalid_identity');const canonical=`${timestamp}\n${req.method}\n${upstream.pathname}\n${principal}\n${payload}`,key=await crypto.subtle.importKey('raw',enc.encode(env.HR_FORMS_HMAC_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']),signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(canonical)));headers['X-HR-Timestamp']=timestamp;headers['X-HR-Principal']=principal;headers['X-HR-Signature']=Array.from(signature,b=>b.toString(16).padStart(2,'0')).join('');}
- let response;try{response=await fetch(upstream,{method:req.method,headers,...(req.method==='POST'?{body:payload}:{}),redirect:'error',signal:AbortSignal.timeout(30_000)});}catch{throw new Failure(503,'forms_backend_unavailable');}
- const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength>2*1024*1024)throw new Failure(502,'forms_response_too_large');
+ if(!['GET','POST'].includes(req.method))throw new Failure(405,'method_not_allowed');
+ const target=new URL(req.url);target.pathname=target.pathname.replace(/^\/api\/forms\/(?:staff|public)\//,`/api/${staff?'staff':'public'}/`);
+ const forwarded=new Request(target,req);
+ const response=await handleFormsRequest(forwarded,env,staff?current.user.emailAddress:null);
  if(staff)await activeSession(req,env);
- const h=headersForForms();return new Response(bytes,{status:response.status,headers:h});
+ return response;
 }
-function headersForForms(){return {'Cache-Control':'no-store, private','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};}
 async function publicAsset(req,env){
  const asset=await env.ASSETS.fetch(req);const h=new Headers(asset.headers);
  h.set('X-Content-Type-Options','nosniff');h.set('X-Frame-Options','DENY');h.set('X-Robots-Tag','noindex, nofollow');h.set('Referrer-Policy','same-origin');
@@ -300,8 +288,8 @@ export default {async fetch(req,env){try{const u=new URL(req.url);if(u.origin!==
  if(u.pathname==='/api/snapshot'&&req.method==='GET')return await snapshot(req,env);
  if(u.pathname==='/api/journal'&&req.method==='GET')return await appJournal(req,env);
  if(u.pathname==='/api/journal/append'&&req.method==='POST')return await appendJournal(req,env);
- if(u.pathname.startsWith('/api/forms/staff/'))return await formsProxy(req,env,u,true);
- if(u.pathname.startsWith('/api/forms/public/'))return await formsProxy(req,env,u,false);
+ if(u.pathname.startsWith('/api/forms/staff/'))return await formsRoute(req,env,u,true);
+ if(u.pathname.startsWith('/api/forms/public/'))return await formsRoute(req,env,u,false);
  if(u.pathname.startsWith('/api/cv/')&&req.method==='GET')return await cvFile(req,env,u.pathname.slice('/api/cv/'.length));
  if(u.pathname==='/api/logout'&&req.method==='POST')return await appLogout(req,env);
  if(u.pathname.startsWith('/api/')||(!['/auth/check'].includes(u.pathname)&&u.pathname.startsWith('/auth/')))return reply('Not found',404);
