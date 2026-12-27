@@ -106,7 +106,7 @@ export class FormService {
     const folder = await this.store.findOrCreateApplicantFolder(submission, request_key);
     submission.applicant_folder_id = folder.id;
     const attachments = [];
-    for (let i = 0; i < decoded.length; i++) attachments.push({ question_id: decoded[i].question_id, name: decoded[i].name, mime: decoded[i].mime, ...(await this.store.upload(folder.id, decoded[i], i)) });
+    for (let i = 0; i < decoded.length; i++) attachments.push({ question_id: decoded[i].question_id, name: decoded[i].name, mime: decoded[i].mime, ...(await this.store.upload(folder, decoded[i], i)) });
     const driveByClientId = new Map(decoded.map((file, i) => [file.id, attachments[i]]));
     const storedAnswers = structuredClone(answers);
     for (const q of publication.form.questions) if (q.type === 'attachment' && storedAnswers[q.id]?.id) storedAnswers[q.id] = driveByClientId.get(storedAnswers[q.id].id);

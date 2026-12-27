@@ -6,7 +6,7 @@ Remediation branch: `fix/recruitment-forms-engineering-remediation`.
 ## Scope and changes
 
 - **R01 — Google Drive attachments:** Applicant folders are found or created under the configured Applicants parent using the stable request key. File app properties include a content key, and parent, MIME type, stable IDs, and Sheets writes are verified by read-back. Synthetic tests cover retries and duplicate detection. No real Drive folder or file was changed during this work.
-- **R02 — Google authentication:** The Node backend now uses a coalesced OAuth refresh-token flow and keeps access tokens in process memory. Credentials are read from environment/secret-manager configuration and are not committed. A company OAuth client, refresh token, OAuth scope grant, Oracle secrets, folder ID, and spreadsheet ID were unavailable, so live authentication and My Drive permissions remain unverified.
+- **R02 — Google authentication:** The Node backend uses a coalesced OAuth refresh-token flow and keeps access tokens in process memory. Credentials are read from environment/secret-manager configuration and are not committed. The isolated live Google test below verified OAuth refresh and Drive/Sheets read-write access with synthetic data.
 - **R03 — Background synchronization:** The forms inbox worker remains mounted at the workspace level and polls every 30 seconds while the HR application is open. Applicant conversion uses a deterministic HR record ID, confirms the existing journal sync before acknowledging conversion, and retries pending work. It does not run while the desktop/web application is closed.
 - **R04 — Submission integrity:** Submissions reserve an idempotency receipt, verify Drive and Sheets writes, and only return success after the completion receipt is read back. Startup validates stored forms, publications, receipts, and submissions; pending partial submissions are allowed for retry. A completed retry returns its saved receipt even after the form is unpublished, while fresh requests are rejected. Sheets has no unique-key transaction here; operation is documented for one backend process. Recovery after restart depends on the client retrying with the original key and unchanged payload.
 - **R05 — Stable field mapping:** Questions have stable functional `field_key` values. HR name, department, phone, email, CV, and related mappings no longer depend on the translated label or order. Unmapped legacy custom questions keep their original question/answer data; HR fields require an administrator to assign the corresponding key.
@@ -27,8 +27,21 @@ Run from the indicated folders:
 | `v0.4.3`: `Build_Web.ps1 -DeferBrowserTests` | Release Web build passed; browser tests deferred |
 | `git diff --check` | Passed |
 
-Synthetic tests do not demonstrate a successful Google Drive, Google Sheets, Oracle, Cloudflare deployment, or real HR journal integration.
+Synthetic tests alone do not demonstrate successful Google Drive, Google Sheets, Oracle, Cloudflare deployment, or real HR journal integration. The isolated live Google evidence is recorded below.
 
-## Live integration prerequisites and remaining gaps
+## Live Google integration — 2026-12-27
 
-The owner must provision the company OAuth client and refresh token with Drive/Sheets access, create or identify the target Applicants folder and dedicated database spreadsheet, place secrets in Oracle's secret manager, configure the HR Worker and backend origins/secrets, and provide the Oracle deployment endpoint. Then run a controlled live integration test with synthetic applicants and files. Verify Drive folder/attachment placement and Sheets read-back, restart retry behavior, worker-to-backend auth, and automatic HR journal insertion. This branch is not production-ready and was not deployed or merged.
+**Result: PASS for the isolated Google integration stage.** Existing OAuth client configuration was reused with the owner's consent, and the test refresh token remained in a dedicated Windows Credential Manager target. No credentials, tokens, or Google resource IDs were added to Git.
+
+- Created and verified the isolated `HR-TEST` Drive folder, its `Applicants` child, and the `HR-TEST Recruitment Database` spreadsheet. No existing sharing or permission settings were changed.
+- Wrote and read back the required Forms, Versions, Requests, and Submissions headers, plus the Windows app's `Form Responses 1` and `App Journal` headers.
+- Windows Debug connected and displayed `Google synced`. The test copy used a separate local workspace profile and test-only OAuth credential target.
+- Started the backend locally with process-only test environment values. Schema validation and a draft save/read-back succeeded against the HR-TEST spreadsheet.
+- A synthetic published form submission created an applicant folder under HR-TEST/Applicants, uploaded a PDF into that request folder, and read back the completed submission and attachment metadata from Google Sheets.
+- Fixed the attachment path to pass the complete applicant folder object to the Drive store. The focused domain suite passed 13/13 tests. Test PDF probes were kept inside the HR-TEST Applicants tree.
+
+No real applicant records were accessed or changed. V0.5.0 was not touched. This result does not cover Oracle deployment, Cloudflare, browser acceptance, or production.
+
+## Remaining integration stages
+
+Oracle Backend Integration is next. Oracle host details and secret-manager configuration must be restored or confirmed; the live service must use HR-TEST IDs and credentials only. Cloudflare and browser testing remain deferred. This branch is not production-ready and has not been merged.

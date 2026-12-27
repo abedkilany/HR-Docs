@@ -32,9 +32,11 @@ test('stores the versioned form snapshot and maps attachment answers to Drive fi
   const f = { id: id(), title_en: 'CV form', title_ar: 'نموذج سيرة', questions: [{ id: questionId, type: 'attachment', label_en: 'CV', label_ar: 'السيرة', required: true }] };
   await service.saveDraft(f, 'owner'); const publication = await service.publish(f.id, true, 'owner');
   const pdf = Buffer.from('%PDF-1.7\n%%EOF\n').toString('base64');
-  await service.submit(f.id, publication.version_id, { request_key: id(), language: 'ar', answers: { [questionId]: { id: uploadId } }, files: [{ id: uploadId, question_id: questionId, name: 'cv.pdf', mime: 'application/pdf', data: pdf }] });
+  const requestKey = id();
+  await service.submit(f.id, publication.version_id, { request_key: requestKey, language: 'ar', answers: { [questionId]: { id: uploadId } }, files: [{ id: uploadId, question_id: questionId, name: 'cv.pdf', mime: 'application/pdf', data: pdf }] });
   assert.equal(store.submissions.length, 1); assert.equal(store.submissions[0].form.title_en, 'CV form');
   assert.equal(store.submissions[0].answers[questionId].id, store.uploads[0].id); assert.equal(store.submissions[0].attachments[0].question_id, questionId);
+  assert.equal(store.uploads[0].folder.id, requestKey);
 });
 test('conversion receipts are durable and idempotent for the deterministic HR applicant ID', async () => {
   const store = new MemoryStore(), service = new FormService(store), submission = { id: id(), reference: 'HR-2026-ABC12345' };
