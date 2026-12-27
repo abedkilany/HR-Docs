@@ -64,6 +64,17 @@ test('forms APIs stay same-origin, require the HR staff session, and do not call
  assert.notEqual((await publicResponse.json()).error,'forms_backend_unavailable');
 });
 
+test('HR-TEST Windows forms calls validate the native Google token against test Sheets',async()=>{
+ const formsDb={prepare(){return{bind(){return{first:async()=>null,run:async()=>({meta:{changes:0}})}}}}};
+ const testEnv={...env,HR_FORMS_WINDOWS_DEBUG:'true',HR_FORMS_WINDOWS_STAFF_EMAIL:'test@example.test',FORMS_DB:formsDb,GOOGLE_OAUTH_CLIENT_ID:ID,GOOGLE_OAUTH_CLIENT_SECRET:'test-secret',GOOGLE_OAUTH_REFRESH_TOKEN:'refresh-test',HR_FORMS_APPLICANTS_FOLDER_ID:'test-applicants-folder',HR_FORMS_DATABASE_SPREADSHEET_ID:'test-forms-sheet',HR_FORMS_HMAC_SECRET:'forms-test-secret'};
+ const call=(authorization)=>worker.fetch(new Request(O+'/api/forms/staff/unknown',{headers:{'X-HR-Request':'1',...(authorization?{Authorization:authorization}:{})}}),testEnv);
+ assert.equal((await call()).status,401);
+ const wrongAccount={...testEnv,HR_FORMS_WINDOWS_STAFF_EMAIL:'different@example.test'};
+ const denied=await worker.fetch(new Request(O+'/api/forms/staff/unknown',{headers:{'X-HR-Request':'1',Authorization:'Bearer access-test'}}),wrongAccount);
+ assert.equal(denied.status,403);assert.deepEqual(await denied.json(),{error:'account_not_allowed'});
+ const allowed=await call('Bearer access-test');assert.equal(allowed.status,404);
+});
+
 test('deployment origin, company name and sheet IDs come from Worker configuration',async()=>{
  const alternate={...env,HR_APP_ORIGIN:'https://recruitment-alt.example.test',HR_COMPANY_NAME:'Synthetic Company'};
  const allowed=await worker.fetch(new Request(alternate.HR_APP_ORIGIN+'/'),alternate);

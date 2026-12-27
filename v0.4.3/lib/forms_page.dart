@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:url_launcher/url_launcher.dart';
+import 'app_config.dart';
 import 'forms_api.dart';
 import 'model.dart';
 import 'store.dart';
@@ -19,7 +20,9 @@ class FormsAdminPage extends StatefulWidget {
 }
 
 class _FormsAdminPageState extends State<FormsAdminPage> {
-  final api = FormsApi();
+  late final api = FormsApi(
+    authorizationToken: widget.store.google.authorizationToken,
+  );
   List<Record> forms = [], inbox = [];
   final converting = <String>{};
   bool _storeReady = false;
@@ -119,9 +122,16 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     }
   }
 
-  Uri publicLink(Record f) => Uri.base.replace(
-    queryParameters: {...Uri.base.queryParameters, 'apply': s(f['form_id'])},
-  );
+  Uri publicLink(Record f) =>
+      (recruitmentFormsPublicOrigin.isNotEmpty
+              ? Uri.parse(recruitmentFormsPublicOrigin)
+              : Uri.base)
+          .replace(
+            queryParameters: {
+              ...Uri.base.queryParameters,
+              'apply': s(f['form_id']),
+            },
+          );
   Widget text(String value) => Text(value, overflow: TextOverflow.ellipsis);
   @override
   Widget build(BuildContext context) {

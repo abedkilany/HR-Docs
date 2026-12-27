@@ -5,16 +5,35 @@ import 'app_config.dart';
 import 'model.dart';
 
 class FormsApi {
-  FormsApi({http.Client? client, bool? enabled})
-    : _client = client ?? http.Client(),
-      _enabled = enabled;
+  FormsApi({
+    http.Client? client,
+    bool? enabled,
+    Uri? origin,
+    Future<String?> Function()? authorizationToken,
+  }) : _client = client ?? http.Client(),
+       _enabled = enabled,
+       _origin = origin,
+       _authorizationToken = authorizationToken;
   final http.Client _client;
   final bool? _enabled;
-  bool get available =>
-      _enabled ??
-      (kIsWeb && Uri.base.scheme == 'https' && recruitmentFormsEnabled);
+  final Uri? _origin;
+  final Future<String?> Function()? _authorizationToken;
+  static bool get availableForPlatform => kIsWeb
+      ? Uri.base.scheme == 'https' && recruitmentFormsEnabled
+      : recruitmentFormsWindowsDebug &&
+            recruitmentFormsEnabled &&
+            recruitmentFormsApiOrigin.startsWith('https://');
+  bool get available => _enabled ?? availableForPlatform;
   Uri uri(String path) =>
-      Uri.base.replace(path: path, query: null, fragment: null);
+      (_origin ??
+              (kIsWeb
+                  ? Uri.base
+                  : Uri.parse(
+                      recruitmentFormsApiOrigin.isEmpty
+                          ? 'https://forms-test.invalid'
+                          : recruitmentFormsApiOrigin,
+                    )))
+          .replace(path: '/api/forms/$path', query: null, fragment: null);
   Future<Record> get(String path) async => _request('GET', path);
   Future<Record> post(String path, Record body) async =>
       _request('POST', path, body: body);
@@ -22,12 +41,19 @@ class FormsApi {
     if (!available) {
       throw StateError('Forms are available in the deployed Web workspace.');
     }
-    final target = uri('/api/forms/$path'),
-        headers = {
+    final target = uri(path),
+        headers = <String, String>{
           'X-HR-Request': '1',
           'Accept': 'application/json',
           if (body != null) 'Content-Type': 'application/json',
         };
+    if (!kIsWeb && path.startsWith('staff/')) {
+      final token = await _authorizationToken?.call();
+      if (token == null || token.isEmpty) {
+        throw StateError('Connect the HR-TEST Google account first.');
+      }
+      headers['Authorization'] = 'Bearer $token';
+    }
     final response = method == 'GET'
         ? await _client
               .get(target, headers: headers)

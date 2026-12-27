@@ -13,6 +13,7 @@ import 'profile.dart';
 import 'audit_page.dart';
 import 'save_file.dart';
 import 'forms_page.dart';
+import 'forms_api.dart';
 import 'app_config.dart';
 
 const red = Color(0xffe91e2b),
@@ -485,7 +486,7 @@ class _WorkspaceState extends State<Workspace> {
             padding: const EdgeInsets.symmetric(horizontal: 17),
             children: [
               for (final e in pages.entries)
-                if (e.key != 'forms' || kIsWeb)
+                if (e.key != 'forms' || FormsApi.availableForPlatform)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 3),
                     child: Material(

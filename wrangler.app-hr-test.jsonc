@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ali-baba-recruitment-hr-test",
+  "main": "v0.4.3/cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "HR_APP_ORIGIN": "https://ali-baba-recruitment-hr-test.alibabasupermarket13.workers.dev",
+    "HR_COMPANY_NAME": "Ali Baba Recruitment HR-TEST",
+    "HR_FORMS_WINDOWS_DEBUG": "true"
+  },
+  "assets": {
+    "directory": "v0.4.3/web_native_project/build/web",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "SESSIONS",
+      "database_name": "ali-baba-hr-app-hr-test",
+      "database_id": "ed6dd5b8-f82e-4c70-a79f-357360db97a4"
+    },
+    {
+      "binding": "FORMS_DB",
+      "database_name": "ali-baba-hr-app-hr-test",
+      "database_id": "ed6dd5b8-f82e-4c70-a79f-357360db97a4"
+    }
+  ],
+  "observability": { "enabled": false }
+}
