@@ -264,7 +264,7 @@ async function appLogout(req,env){
 async function formsRoute(req,env,url,staff){
  requireAppRequest(req,env);
  let current=null,nativeAccess=null;if(staff){const authorization=req.headers.get('Authorization');if(env.HR_FORMS_WINDOWS_DEBUG==='true'&&authorization){const match=/^Bearer ([A-Za-z0-9._~+/-]{8,2048})$/.exec(authorization);if(!match)throw new Failure(401,'not_connected');nativeAccess=match[1];const user=await identity(nativeAccess,env);if(env.HR_FORMS_WINDOWS_STAFF_EMAIL&&user.emailAddress.toLowerCase()!==String(env.HR_FORMS_WINDOWS_STAFF_EMAIL).toLowerCase())throw new Failure(403,'account_not_allowed');current={user};}else{current=await session(req,env,true);if(!current)throw new Failure(401,'not_connected');}}
- if(!['GET','POST'].includes(req.method))throw new Failure(405,'method_not_allowed');
+ if(!['GET','POST','DELETE'].includes(req.method))throw new Failure(405,'method_not_allowed');
  const target=new URL(req.url);target.pathname=target.pathname.replace(/^\/api\/forms\/(?:staff|public)\//,`/api/${staff?'staff':'public'}/`);
  const forwarded=new Request(target,req);
  const response=await handleFormsRequest(forwarded,env,staff?current.user.emailAddress:null);

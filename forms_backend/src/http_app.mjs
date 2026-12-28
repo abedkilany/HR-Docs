@@ -58,7 +58,7 @@ export function createFormsHandler({ service, secret = '', origin = '', now = ()
         const result = await service.submit(publicSubmit[1], publicSubmit[2], await body(request)); return json(201, { status: 'PASS', ...result });
       }
       if (!url.pathname.startsWith('/api/staff/')) throw new HttpError(404, 'NOT_FOUND');
-      if (!['GET', 'POST', 'PUT'].includes(request.method)) throw new HttpError(405, 'METHOD_NOT_ALLOWED');
+      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) throw new HttpError(405, 'METHOD_NOT_ALLOWED');
       let raw = null, principal = trustedPrincipal;
       if (request.method !== 'GET') {
         if (!/^application\/json(?:;|$)/i.test(request.headers.get('content-type') ?? '')) throw new HttpError(415, 'JSON_REQUIRED');
@@ -67,11 +67,17 @@ export function createFormsHandler({ service, secret = '', origin = '', now = ()
       if (!principal) principal = signedPrincipal(request, raw == null ? '' : JSON.stringify(raw), secret, now);
       const path = url.pathname;
       if (request.method === 'GET' && path === '/api/staff/forms') return json(200, { status: 'PASS', items: await service.list() });
+      const versions = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/versions$/.exec(path);
+      if (request.method === 'GET' && versions) return json(200, { status: 'PASS', items: await service.versions(versions[1]) });
       if (request.method === 'POST' && path === '/api/staff/forms') return json(201, { status: 'PASS', form: await service.saveDraft(raw.form, principal) });
       const updateForm = /^\/api\/staff\/forms\/([0-9a-f-]{36})$/.exec(path);
       if (request.method === 'POST' && updateForm) { if (raw.form?.id !== updateForm[1]) throw new HttpError(400, 'FORM_ID_MISMATCH'); return json(200, { status: 'PASS', form: await service.saveDraft(raw.form, principal) }); }
       const copy = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/copy$/.exec(path);
       if (request.method === 'POST' && copy) return json(201, { status: 'PASS', form: await service.copyForm(copy[1], principal) });
+      const restore = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/restore$/.exec(path);
+      if (request.method === 'POST' && restore) return json(200, { status: 'PASS', form: await service.restore(restore[1], principal) });
+      const archive = /^\/api\/staff\/forms\/([0-9a-f-]{36})$/.exec(path);
+      if (request.method === 'DELETE' && archive) return json(200, { status: 'PASS', form: await service.archive(archive[1], principal) });
       const publish = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/publish$/.exec(path);
       if (request.method === 'POST' && publish) return json(200, { status: 'PASS', publication: await service.publish(publish[1], raw.active === true, principal) });
       if (request.method === 'GET' && path === '/api/staff/inbox') return json(200, { status: 'PASS', items: await service.inbox() });

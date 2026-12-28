@@ -91,7 +91,17 @@ export class GoogleWorkspaceStore {
   async saveDraft(form) { const rows = await this.rows('Forms'), i = rows.findIndex((r, n) => n > 0 && r[0] === form.id); const row = [form.id, JSON.stringify(form)]; if (i < 0) await this.append('Forms', row); else await this.replace('Forms', i + 1, row); }
   async getVersion(formId, versionId) { const rows = await this.rows('Versions'); const row = rows.slice(1).find(r => r[0] === formId && r[1] === versionId); if (row?.[2] !== 'true') return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === versionId && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
   async getPublication(formId) { const rows = await this.rows('Versions'), candidates = rows.slice(1).filter(r => r[0] === formId && r[2] === 'true'); if (candidates.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS'); const row = candidates[0]; if (!row) return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === row[1] && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
-  async listForms() { const drafts = await this.rows('Forms'), versions = await this.rows('Versions'), active = new Map(); for (const row of versions.slice(1)) if (row[0] && row[2] === 'true') active.set(row[0], JSON.parse(row[3])); return drafts.slice(1).filter(r => r[0]).map(r => { const v = active.get(r[0]); return { form_id: r[0], form: JSON.parse(r[1]), active: !!v, version_id: v?.version_id ?? null }; }); }
+  async listForms() {
+    const [drafts, versions, submissions] = await Promise.all(['Forms', 'Versions', 'Submissions'].map(tab => this.rows(tab)));
+    const active = new Map(), latest = new Map(), counts = new Map();
+    for (const row of versions.slice(1)) if (row[0] && row[1]) { const publication = JSON.parse(row[3]); const prior = latest.get(row[0]); if (!prior || String(publication.published_at ?? '') > String(prior.published_at ?? '')) latest.set(row[0], publication); if (row[2] === 'true') active.set(row[0], publication); }
+    for (const row of submissions.slice(1)) if (row[2]) counts.set(row[2], (counts.get(row[2]) ?? 0) + 1);
+    return drafts.slice(1).filter(r => r[0]).map(r => { const form = JSON.parse(r[1]), publication = active.get(r[0]), last = latest.get(r[0]); return { form_id: r[0], form, active: !!publication, version_id: publication?.version_id ?? null, submission_count: counts.get(r[0]) ?? 0, latest_published_at: last?.published_at ?? null, has_unpublished_changes: !!last && JSON.stringify(form) !== JSON.stringify(last.form), archived: form.archived === true }; });
+  }
+  async listVersions(formId) {
+    const rows = await this.rows('Versions');
+    return rows.slice(1).filter(row => row[0] === formId && row[1]).map(row => JSON.parse(row[3])).sort((a,b) => String(b.published_at ?? '').localeCompare(String(a.published_at ?? '')));
+  }
   async publish(pub) { await this.serialise(async () => {
     const rows = await this.rows('Versions'), active = rows.map((row,index)=>({row,index})).filter(x=>x.index>0&&x.row[0]===pub.form_id&&x.row[2]==='true');
     if (active.length>1) throw new HttpError(503,'MULTIPLE_ACTIVE_PUBLICATIONS');
@@ -141,15 +151,15 @@ const STORED_ATTACHMENT_SENTINEL = '00000000-0000-4000-8000-000000000000';
 function validateStoredSubmission(form, submission) {
   const answers = structuredClone(submission.answers), filesByQuestion = new Map(), fileIds = new Set();
   for (const file of submission.attachments) {
-    const question = form.questions.find(item => item.id === file?.question_id && item.type === 'attachment');
-    if (!question || filesByQuestion.has(question.id) || fileIds.has(file.id) || !/^[-\w]{10,200}$/.test(file.id ?? '') || typeof file.name !== 'string' || typeof file.mime !== 'string') throw new Error();
-    filesByQuestion.set(question.id, file); fileIds.add(file.id);
+    const question = form.questions.find(item => item.id === file?.question_id && ['attachment', 'attachments'].includes(item.type));
+    if (!question || (question.type === 'attachment' && filesByQuestion.has(question.id)) || fileIds.has(file.id) || !/^[-\w]{10,200}$/.test(file.id ?? '') || typeof file.name !== 'string' || typeof file.mime !== 'string') throw new Error();
+    const prior = filesByQuestion.get(question.id) ?? []; prior.push(file); filesByQuestion.set(question.id, prior); fileIds.add(file.id);
   }
-  for (const question of form.questions.filter(item => item.type === 'attachment')) {
-    const answer = answers?.[question.id], file = filesByQuestion.get(question.id);
-    if (answer == null || answer === '') { if (file) throw new Error(); continue; }
-    if (!answer || typeof answer !== 'object' || !file || answer.id !== file.id || answer.name !== file.name || answer.mime !== file.mime) throw new Error();
-    answers[question.id] = { id: STORED_ATTACHMENT_SENTINEL };
+  for (const question of form.questions.filter(item => ['attachment', 'attachments'].includes(item.type))) {
+    const answer = answers?.[question.id], files = filesByQuestion.get(question.id) ?? [], values = question.type === 'attachments' ? answer : answer == null ? [] : [answer];
+    if (values == null || values === '') { if (files.length) throw new Error(); continue; }
+    if (!Array.isArray(values) || values.length !== files.length || values.some(item => { const file = files.find(candidate => candidate.id === item?.id); return !file || item.name !== file.name || item.mime !== file.mime; })) throw new Error();
+    answers[question.id] = question.type === 'attachments' ? values.map(() => ({ id: STORED_ATTACHMENT_SENTINEL })) : { id: STORED_ATTACHMENT_SENTINEL };
   }
   validateAnswers(form, answers);
 }

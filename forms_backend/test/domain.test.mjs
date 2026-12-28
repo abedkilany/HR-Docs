@@ -78,3 +78,42 @@ test('retry after receipt completion failure preserves timestamp and does not du
   await assert.rejects(service.submit(f.id,pub.version_id,payload),/synthetic completion outage/); const timestamp=store.requests.get(payload.request_key).submitted_at;
   const result=await service.submit(f.id,pub.version_id,payload); assert.equal(result.id,store.submissions[0].id); assert.equal(store.submissions.length,1); assert.equal(store.submissions[0].submitted_at,timestamp); assert.equal(store.requests.get(payload.request_key).state,'complete');
 });
+test('V2 validates multiple conditions with all and any visibility semantics', () => {
+  const f = form('V2 conditions'), [sourceA, sourceB, child] = [form('x').questions[0], form('y').questions[0], form('z').questions[0]];
+  child.type = 'text'; child.options = undefined; child.condition = undefined;
+  f.questions = [sourceA, sourceB, child];
+  child.condition = { question_id: sourceA.id, equals: sourceA.options[0].id };
+  child.conditions = [{ question_id: sourceB.id, equals: sourceB.options[0].id }];
+  child.condition_operator = 'all';
+  validateForm(f);
+  assert.throws(() => validateAnswers(f, { [sourceA.id]: sourceA.options[0].id, [sourceB.id]: sourceB.options[1].id, [child.id]: 'shown incorrectly' }), e => e.code === 'HIDDEN_ANSWER');
+  child.condition_operator = 'any';
+  assert.doesNotThrow(() => validateAnswers(f, { [sourceA.id]: sourceA.options[0].id, [sourceB.id]: sourceB.options[1].id, [child.id]: 'visible by first rule' }));
+});
+test('V2 supports new question types and multi attachment answers', () => {
+  const f = { id: id(), language: 'en', title_en: 'V2', title_ar: '', questions: [
+    { id: id(), type: 'time', label_en: 'Start time', required: true },
+    { id: id(), type: 'multi_choice', label_en: 'Skills', required: true, options: [{ id: id(), en: 'A' }, { id: id(), en: 'B' }] },
+    { id: id(), type: 'attachments', label_en: 'Documents', required: true },
+  ] };
+  validateForm(f);
+  assert.doesNotThrow(() => validateAnswers(f, { [f.questions[0].id]: '09:30', [f.questions[1].id]: [f.questions[1].options[0].id], [f.questions[2].id]: [{ id: id() }, { id: id() }] }));
+  assert.throws(() => validateAnswers(f, { [f.questions[0].id]: '25:90', [f.questions[1].id]: [f.questions[1].options[0].id], [f.questions[2].id]: [{ id: id() }] }), e => e.code === 'INVALID_TIME_ANSWER');
+});
+test('archiving preserves submissions and history while preventing public access', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Archive');
+  await service.saveDraft(f, 'owner'); const published = await service.publish(f.id, true, 'owner');
+  const oldSubmission = { id: id(), form_id: f.id }; store.submissions.push(oldSubmission);
+  await service.archive(f.id, 'owner');
+  assert.equal(store.submissions.length, 1);
+  assert.equal((await store.getVersion(f.id, published.version_id)).active, false);
+  await assert.rejects(service.getPublic(f.id), e => e.code === 'FORM_NOT_FOUND');
+  await service.restore(f.id, 'owner');
+  assert.equal((await store.getDraft(f.id)).archived, false);
+  assert.equal(store.submissions.length, 1);
+});
+test('expired published forms are closed to new public submissions', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Expired');
+  f.expires_at = '2000-01-01T00:00:00.000Z'; await service.saveDraft(f, 'owner'); await service.publish(f.id, true, 'owner');
+  await assert.rejects(service.getPublic(f.id), e => e.status === 410 && e.code === 'FORM_CLOSED');
+});

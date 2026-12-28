@@ -37,6 +37,7 @@ class FormsApi {
   Future<Record> get(String path) async => _request('GET', path);
   Future<Record> post(String path, Record body) async =>
       _request('POST', path, body: body);
+  Future<Record> delete(String path) async => _request('DELETE', path);
   Future<Record> _request(String method, String path, {Record? body}) async {
     if (!available) {
       throw StateError('Forms are available in the deployed Web workspace.');
@@ -58,6 +59,10 @@ class FormsApi {
         ? await _client
               .get(target, headers: headers)
               .timeout(const Duration(seconds: 30))
+        : method == 'DELETE'
+        ? await _client
+              .delete(target, headers: headers)
+              .timeout(const Duration(seconds: 90))
         : await _client
               .post(target, headers: headers, body: jsonEncode(body))
               .timeout(const Duration(seconds: 90));

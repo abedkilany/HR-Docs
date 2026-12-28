@@ -19,6 +19,7 @@ dependencies:
   archive: ^4.7.1
   xml: ^6.6.1
   timezone: ^0.10.1
+  qr_flutter: ^4.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

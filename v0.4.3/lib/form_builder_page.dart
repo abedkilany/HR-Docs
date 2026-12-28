@@ -1,0 +1,1450 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'forms_api.dart';
+import 'model.dart';
+
+class FormBuilderPage extends StatefulWidget {
+  const FormBuilderPage({
+    super.key,
+    required this.api,
+    required this.initial,
+    required this.ar,
+  });
+  final FormsApi api;
+  final Record initial;
+  final bool ar;
+  @override
+  State<FormBuilderPage> createState() => _FormBuilderPageState();
+}
+
+class _FormBuilderPageState extends State<FormBuilderPage> {
+  late Record draft;
+  late TextEditingController titleEn,
+      titleAr,
+      descriptionEn,
+      descriptionAr,
+      privacyEn,
+      privacyAr;
+  Timer? saveTimer;
+  int revision = 0;
+  final List<Record> undoHistory = [];
+  final List<Record> redoHistory = [];
+  bool saving = false, saved = false, previewAr = true, mobilePreview = false;
+  String error = '';
+  int selected = 0;
+  bool get ar => widget.ar;
+  String t(String en, String ar) => this.ar ? ar : en;
+  List<Record> get questions => (draft['questions'] as List).cast<Record>();
+  List<Record> get sections =>
+      ((draft['sections'] as List?) ?? const []).cast<Record>();
+  Record? get current =>
+      selected >= 0 && selected < questions.length ? questions[selected] : null;
+
+  @override
+  void initState() {
+    super.initState();
+    draft = copyRecord(widget.initial);
+    draft.putIfAbsent('language', () => 'both');
+    draft.putIfAbsent('description_en', () => '');
+    draft.putIfAbsent('description_ar', () => '');
+    draft.putIfAbsent('privacy_en', () => '');
+    draft.putIfAbsent('privacy_ar', () => '');
+    draft.putIfAbsent('sections', () => <Record>[]);
+    undoHistory.add(copyRecord(draft));
+    titleEn = TextEditingController(text: s(draft['title_en']));
+    titleAr = TextEditingController(text: s(draft['title_ar']));
+    descriptionEn = TextEditingController(text: s(draft['description_en']));
+    descriptionAr = TextEditingController(text: s(draft['description_ar']));
+    privacyEn = TextEditingController(text: s(draft['privacy_en']));
+    privacyAr = TextEditingController(text: s(draft['privacy_ar']));
+  }
+
+  @override
+  void dispose() {
+    saveTimer?.cancel();
+    titleEn.dispose();
+    titleAr.dispose();
+    descriptionEn.dispose();
+    descriptionAr.dispose();
+    privacyEn.dispose();
+    privacyAr.dispose();
+    super.dispose();
+  }
+
+  void changed() {
+    final snapshot = copyRecord(draft);
+    if (undoHistory.isEmpty || jsonEncode(undoHistory.last) != jsonEncode(snapshot)) {
+      undoHistory.add(snapshot);
+      if (undoHistory.length > 50) undoHistory.removeAt(0);
+      redoHistory.clear();
+    }
+    revision++;
+    setState(() {
+      saved = false;
+      error = '';
+    });
+    saveTimer?.cancel();
+    saveTimer = Timer(const Duration(milliseconds: 900), saveDraft);
+  }
+
+  void restoreHistory(Record value) {
+    draft = copyRecord(value);
+    titleEn.text = s(draft['title_en']);
+    titleAr.text = s(draft['title_ar']);
+    descriptionEn.text = s(draft['description_en']);
+    descriptionAr.text = s(draft['description_ar']);
+    privacyEn.text = s(draft['privacy_en']);
+    privacyAr.text = s(draft['privacy_ar']);
+    selected = questions.isEmpty ? -1 : selected.clamp(0, questions.length - 1).toInt();
+    revision++;
+    saved = false;
+    error = '';
+    saveTimer?.cancel();
+    saveTimer = Timer(const Duration(milliseconds: 900), saveDraft);
+  }
+
+  void undo() {
+    if (undoHistory.length < 2) return;
+    setState(() {
+      redoHistory.add(copyRecord(draft));
+      undoHistory.removeLast();
+      restoreHistory(undoHistory.last);
+    });
+  }
+
+  void redo() {
+    if (redoHistory.isEmpty) return;
+    setState(() {
+      final next = redoHistory.removeLast();
+      undoHistory.add(copyRecord(next));
+      restoreHistory(next);
+    });
+  }
+
+  Future<void> saveDraft() async {
+    if (saving) {
+      saveTimer?.cancel();
+      saveTimer = Timer(const Duration(milliseconds: 350), saveDraft);
+      return;
+    }
+    final currentRevision = revision;
+    setState(() {
+      saving = true;
+      error = '';
+    });
+    try {
+      draft['title_en'] = titleEn.text.trim();
+      draft['title_ar'] = titleAr.text.trim();
+      draft['description_en'] = descriptionEn.text.trim();
+      draft['description_ar'] = descriptionAr.text.trim();
+      draft['privacy_en'] = privacyEn.text.trim();
+      draft['privacy_ar'] = privacyAr.text.trim();
+      await widget.api.post('staff/forms', {'form': draft});
+      if (mounted && revision == currentRevision) setState(() => saved = true);
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          error = s(e);
+          saved = false;
+        });
+    } finally {
+      if (mounted) setState(() => saving = false);
+      if (mounted && revision != currentRevision) {
+        saveTimer?.cancel();
+        saveTimer = Timer(const Duration(milliseconds: 350), saveDraft);
+      }
+    }
+  }
+
+  Future<void> leave() async {
+    saveTimer?.cancel();
+    if (!saved) {
+      await saveDraft();
+      if (!saved) return;
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Record newQuestion() => {
+    'id': uuid(),
+    'type': 'text',
+    'label_en': '',
+    'label_ar': '',
+    'description': '',
+    'required': true,
+    'field_key': 'custom',
+    if (sections.isNotEmpty) 'section_id': sections.first['id'],
+  };
+
+  void addQuestion() {
+    setState(() {
+      questions.add(newQuestion());
+      selected = questions.length - 1;
+    });
+    changed();
+  }
+
+  void duplicateQuestion(int index) {
+    final copy = copyRecord(questions[index]);
+    copy['id'] = uuid();
+    copy['options'] = ((copy['options'] as List?) ?? const []).map((o) {
+      final item = Map<String, dynamic>.from(o as Map);
+      item['id'] = uuid();
+      return item;
+    }).toList();
+    if (copy['condition'] is Map) {
+      final condition = Map<String, dynamic>.from(copy['condition']);
+      condition.remove('question_id');
+      copy.remove('condition');
+    }
+    setState(() {
+      questions.insert(index + 1, copy);
+      selected = index + 1;
+    });
+    changed();
+  }
+
+  void removeQuestion(int index) {
+    final removed = questions[index];
+    setState(() {
+      questions.removeAt(index);
+      selected = questions.isEmpty
+          ? -1
+          : (index >= questions.length ? questions.length - 1 : index);
+      for (final item in questions) {
+        if (item['condition'] is Map &&
+            item['condition']['question_id'] == removed['id'])
+          item.remove('condition');
+        ((item['conditions'] as List?) ?? <Record>[]).removeWhere(
+          (rule) => rule['question_id'] == removed['id'],
+        );
+      }
+    });
+    changed();
+  }
+
+  void setField(Record target, String key, dynamic value) {
+    target[key] = value;
+    changed();
+  }
+
+  void applyFieldLibrary(Record q, String key) {
+    const labels = <String, List<String>>{
+      'full_name': ['Full name', 'الاسم الكامل'],
+      'arabic_name': ['Name in Arabic', 'الاسم بالعربية'],
+      'birth_date': ['Date of birth', 'تاريخ الميلاد'],
+      'position': ['Position requested', 'الوظيفة المطلوبة'],
+      'education': ['Education level', 'المستوى التعليمي'],
+      'department': ['Department', 'القسم'],
+      'phone': ['Phone number', 'رقم الهاتف'],
+      'email': ['Email address', 'البريد الإلكتروني'],
+      'residence': ['Residence', 'مكان السكن'],
+      'experience': ['Relevant experience', 'الخبرة'],
+      'employment_status': ['Employment status', 'الوضع الوظيفي'],
+      'expected_salary': ['Expected salary', 'الراتب المتوقع'],
+      'cv': ['Resume / CV', 'السيرة الذاتية'],
+      'documents': ['Supporting documents', 'المستندات الداعمة'],
+    };
+    const types = <String, String>{
+      'full_name': 'text',
+      'arabic_name': 'text',
+      'birth_date': 'date',
+      'position': 'text',
+      'education': 'select',
+      'department': 'select',
+      'phone': 'phone',
+      'email': 'email',
+      'residence': 'text',
+      'experience': 'long_text',
+      'employment_status': 'select',
+      'expected_salary': 'number',
+      'cv': 'attachment',
+      'documents': 'attachments',
+    };
+    q['field_key'] = key;
+    if (key != 'custom') {
+      final text = labels[key]!;
+      if (s(q['label_en']).trim().isEmpty) q['label_en'] = text[0];
+      if (s(q['label_ar']).trim().isEmpty) q['label_ar'] = text[1];
+      final type = types[key]!;
+      if (q['type'] != type) {
+        q['type'] = type;
+        if (!['choice', 'multi_choice', 'select', 'yes_no'].contains(type))
+          removeInvalidConditions(s(q['id']));
+      }
+      if (key == 'department') {
+        q['options'] = [
+          for (final entry in departments.entries)
+            {'id': uuid(), 'en': entry.value[0], 'ar': entry.value[1]},
+        ];
+        removeInvalidConditions(
+          s(q['id']),
+          validOptions: (q['options'] as List)
+              .map((item) => s(item['id']))
+              .toSet(),
+        );
+      } else if (key == 'employment_status') {
+        q['options'] = [
+          {'id': uuid(), 'en': 'Employed', 'ar': 'يعمل حاليا'},
+          {'id': uuid(), 'en': 'Unemployed', 'ar': 'لا يعمل حاليا'},
+          {'id': uuid(), 'en': 'Student', 'ar': 'طالب'},
+        ];
+        removeInvalidConditions(
+          s(q['id']),
+          validOptions: (q['options'] as List)
+              .map((item) => s(item['id']))
+              .toSet(),
+        );
+      } else if (type == 'select' && q['options'] == null)
+        q['options'] = <Record>[];
+      else if (type != 'select')
+        q.remove('options');
+    }
+    changed();
+  }
+
+  void removeInvalidConditions(String sourceId, {Set<String>? validOptions}) {
+    for (final child in questions) {
+      final condition = child['condition'];
+      if (condition is Map &&
+          condition['question_id'] == sourceId &&
+          (validOptions == null ||
+              !validOptions.contains(s(condition['equals']))))
+        child.remove('condition');
+      final rules = (child['conditions'] as List?) ?? <Record>[];
+      rules.removeWhere(
+        (rule) =>
+            rule['question_id'] == sourceId &&
+            (validOptions == null || !validOptions.contains(s(rule['equals']))),
+      );
+    }
+  }
+
+  void addSection() {
+    final section = <String, dynamic>{
+      'id': uuid(),
+      'title_en': 'New section',
+      'title_ar': 'قسم جديد',
+      'description_en': '',
+      'description_ar': '',
+    };
+    setState(() {
+      sections.add(section);
+      draft['sections'] = sections;
+    });
+    changed();
+  }
+
+  void removeSection(int index) {
+    final id = sections[index]['id'];
+    setState(() {
+      sections.removeAt(index);
+      for (final q in questions)
+        if (q['section_id'] == id) q.remove('section_id');
+      draft['sections'] = sections;
+    });
+    changed();
+  }
+
+  Widget field(
+    String label,
+    TextEditingController controller, {
+    int lines = 1,
+    ValueChanged<String>? onChanged,
+  }) => TextField(
+    controller: controller,
+    maxLines: lines,
+    decoration: InputDecoration(labelText: label),
+    onChanged: (_) {
+      onChanged?.call(controller.text);
+      changed();
+    },
+  );
+
+  Widget optionsEditor(Record q) {
+    final options = ((q['options'] as List?) ?? const []).cast<Record>();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < options.length; i++)
+          Card(
+            color: const Color(0xfffafbfc),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '${t('Option', 'خيار')} ${i + 1}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: t('Remove option', 'حذف الخيار'),
+                        onPressed: () {
+                          setState(() {
+                            options.removeAt(i);
+                            removeInvalidConditions(
+                              s(q['id']),
+                              validOptions: options
+                                  .map((item) => s(item['id']))
+                                  .toSet(),
+                            );
+                          });
+                          changed();
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  if (draft['language'] != 'ar')
+                    TextFormField(
+                      initialValue: s(options[i]['en']),
+                      decoration: InputDecoration(
+                        labelText: t('Option label', 'عنوان الخيار'),
+                      ),
+                      onChanged: (v) {
+                        options[i]['en'] = v;
+                        changed();
+                      },
+                    ),
+                  if (draft['language'] != 'en')
+                    TextFormField(
+                      initialValue: s(options[i]['ar']),
+                      decoration: InputDecoration(
+                        labelText: t('Option in Arabic', 'الخيار بالعربية'),
+                      ),
+                      onChanged: (v) {
+                        options[i]['ar'] = v;
+                        changed();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        OutlinedButton.icon(
+          onPressed: () {
+            setState(() => options.add({'id': uuid(), 'en': '', 'ar': ''}));
+            q['options'] = options;
+            changed();
+          },
+          icon: const Icon(Icons.add),
+          label: Text(t('Add option', 'إضافة خيار')),
+        ),
+      ],
+    );
+  }
+
+  Widget questionEditor() {
+    final q = current;
+    if (q == null)
+      return Center(
+        child: Text(t('Add a question to begin.', 'أضف سؤالاً للبدء.')),
+      );
+    final language = s(draft['language']);
+    final conditionCandidates = questions
+        .take(selected)
+        .where(
+          (item) => [
+            'choice',
+            'multi_choice',
+            'select',
+            'yes_no',
+          ].contains(item['type']),
+        )
+        .toList();
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                t('Question settings', 'إعدادات السؤال'),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              tooltip: t('Duplicate', 'نسخ'),
+              onPressed: () => duplicateQuestion(selected),
+              icon: const Icon(Icons.copy_outlined),
+            ),
+            IconButton(
+              tooltip: t('Delete', 'حذف'),
+              onPressed: () => removeQuestion(selected),
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (language != 'ar')
+          TextFormField(
+            initialValue: s(q['label_en']),
+            decoration: InputDecoration(
+              labelText: t('Question title', 'عنوان السؤال'),
+            ),
+            onChanged: (v) => setField(q, 'label_en', v),
+          ),
+        if (language != 'en')
+          TextFormField(
+            initialValue: s(q['label_ar']),
+            decoration: InputDecoration(
+              labelText: t('Question in Arabic', 'السؤال بالعربية'),
+            ),
+            onChanged: (v) => setField(q, 'label_ar', v),
+          ),
+        const SizedBox(height: 10),
+        TextFormField(
+          initialValue: s(q['description']),
+          maxLines: 2,
+          decoration: InputDecoration(
+            labelText: t('Description or instructions', 'الوصف أو التعليمات'),
+          ),
+          onChanged: (v) => setField(q, 'description', v),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          initialValue: s(q['type']),
+          decoration: InputDecoration(
+            labelText: t('Answer type', 'نوع الإجابة'),
+          ),
+          items: [
+            for (final entry in <String, String>{
+              'text': t('Short text', 'نص قصير'),
+              'long_text': t('Long text', 'نص طويل'),
+              'number': t('Number', 'رقم'),
+              'phone': t('Phone', 'هاتف'),
+              'email': t('Email', 'بريد إلكتروني'),
+              'date': t('Date', 'تاريخ'),
+              'time': t('Time', 'وقت'),
+              'choice': t('Single choice', 'اختيار واحد'),
+              'multi_choice': t('Multiple choices', 'اختيارات متعددة'),
+              'select': t('Dropdown', 'قائمة منسدلة'),
+              'yes_no': t('Yes or no', 'نعم أو لا'),
+              'rating': t('Rating scale', 'مقياس تقييم'),
+              'attachment': t('File or image', 'ملف أو صورة'),
+              'attachments': t('Multiple attachments', 'عدة مرفقات'),
+            }.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          ],
+          onChanged: (type) {
+            if (type == null) return;
+            setState(() {
+              if (![
+                'choice',
+                'multi_choice',
+                'select',
+                'yes_no',
+              ].contains(type))
+                removeInvalidConditions(s(q['id']));
+              q['type'] = type;
+              if (type == 'yes_no')
+                q['options'] = [
+                  {'id': uuid(), 'en': 'Yes', 'ar': 'نعم'},
+                  {'id': uuid(), 'en': 'No', 'ar': 'لا'},
+                ];
+              else if (!['choice', 'multi_choice', 'select'].contains(type))
+                q.remove('options');
+              else
+                q.putIfAbsent('options', () => <Record>[]);
+            });
+            changed();
+          },
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: s(q['field_key']).isEmpty
+              ? 'custom'
+              : s(q['field_key']),
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: t('Applicant field', 'حقل المتقدم'),
+          ),
+          items: [
+            for (final entry in <String, String>{
+              'custom': t('Custom answer', 'إجابة مخصصة'),
+              'full_name': t('Full name', 'الاسم الكامل'),
+              'arabic_name': t('Name in Arabic', 'الاسم بالعربية'),
+              'birth_date': t('Date of birth', 'تاريخ الميلاد'),
+              'position': t('Position requested', 'الوظيفة المطلوبة'),
+              'education': t('Education level', 'المستوى التعليمي'),
+              'department': t('Department', 'القسم'),
+              'phone': t('Phone number', 'رقم الهاتف'),
+              'email': t('Email address', 'البريد الإلكتروني'),
+              'residence': t('Residence', 'مكان السكن'),
+              'experience': t('Experience', 'الخبرة'),
+              'employment_status': t('Employment status', 'الوضع الوظيفي'),
+              'expected_salary': t('Expected salary', 'الراتب المتوقع'),
+              'cv': t('Resume / CV', 'السيرة الذاتية'),
+              'documents': t('Other documents', 'مستندات أخرى'),
+            }.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          ],
+          onChanged: (value) {
+            if (value != null) setState(() => applyFieldLibrary(q, value));
+          },
+        ),
+        if (sections.isNotEmpty)
+          DropdownButtonFormField<String>(
+            initialValue: sections.any((item) => item['id'] == q['section_id'])
+                ? s(q['section_id'])
+                : null,
+            decoration: InputDecoration(labelText: t('Section', 'القسم')),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('—')),
+              for (final section in sections)
+                DropdownMenuItem(
+                  value: s(section['id']),
+                  child: Text(
+                    s(section[language == 'ar' ? 'title_ar' : 'title_en']),
+                  ),
+                ),
+            ],
+            onChanged: (value) {
+              if (value == null || value.isEmpty)
+                q.remove('section_id');
+              else
+                q['section_id'] = value;
+              changed();
+            },
+          ),
+        if (q['type'] == 'number' || q['type'] == 'rating')
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  initialValue: s(q['min']),
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: t('Minimum', 'الحد الأدنى'),
+                  ),
+                  onChanged: (v) => setField(q, 'min', int.tryParse(v)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextFormField(
+                  initialValue: s(q['max']),
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: t('Maximum', 'الحد الأعلى'),
+                  ),
+                  onChanged: (v) => setField(q, 'max', int.tryParse(v)),
+                ),
+              ),
+            ],
+          ),
+        if (['choice', 'multi_choice', 'select'].contains(q['type'])) ...[
+          const SizedBox(height: 12),
+          Text(
+            t('Answer options', 'خيارات الإجابة'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          optionsEditor(q),
+        ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('Required', 'إلزامي')),
+          value: q['required'] == true,
+          onChanged: (v) {
+            setState(() => q['required'] = v);
+            changed();
+          },
+        ),
+        if (conditionCandidates.isNotEmpty)
+          DropdownButtonFormField<String>(
+            initialValue:
+                conditionCandidates.any(
+                  (item) =>
+                      item['id'] == (q['condition'] as Map?)?['question_id'],
+                )
+                ? s((q['condition'] as Map?)?['question_id'])
+                : '',
+            decoration: InputDecoration(
+              labelText: t(
+                'Show when an earlier answer matches',
+                'إظهار عند مطابقة إجابة سابقة',
+              ),
+            ),
+            items: [
+              DropdownMenuItem(
+                value: '',
+                child: Text(t('Always show', 'إظهار دائماً')),
+              ),
+              for (final item in conditionCandidates)
+                DropdownMenuItem(
+                  value: s(item['id']),
+                  child: Text(
+                    s(item[language == 'ar' ? 'label_ar' : 'label_en']),
+                  ),
+                ),
+            ],
+            onChanged: (id) {
+              setState(() {
+                if (id == null || id.isEmpty)
+                  q.remove('condition');
+                else {
+                  final source = conditionCandidates.firstWhere(
+                    (item) => item['id'] == id,
+                  );
+                  final sourceOptions =
+                      ((source['options'] as List?) ?? const []).cast<Record>();
+                  q['condition'] = {
+                    'question_id': id,
+                    'equals': sourceOptions.isEmpty
+                        ? ''
+                        : sourceOptions.first['id'],
+                  };
+                }
+              });
+              changed();
+            },
+          ),
+        if (q['condition'] is Map)
+          DropdownButtonFormField<String>(
+            initialValue: s((q['condition'] as Map)['equals']),
+            decoration: InputDecoration(
+              labelText: t('Matching answer', 'الإجابة المطابقة'),
+            ),
+            items: [
+              for (final option
+                  in ((conditionCandidates.firstWhere(
+                            (item) =>
+                                item['id'] ==
+                                (q['condition'] as Map)['question_id'],
+                          )['options']
+                          as List?) ??
+                      const []))
+                DropdownMenuItem(
+                  value: s(option['id']),
+                  child: Text(s(option[language == 'ar' ? 'ar' : 'en'])),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                (q['condition'] as Map)['equals'] = value;
+                changed();
+              }
+            },
+          ),
+        if (conditionCandidates.isNotEmpty) ...[
+          for (final rule
+              in ((q['conditions'] as List?) ?? const []).cast<Record>())
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue:
+                        conditionCandidates.any(
+                          (item) => item['id'] == rule['question_id'],
+                        )
+                        ? s(rule['question_id'])
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: t('And / Or question', 'سؤال إضافي'),
+                    ),
+                    items: [
+                      for (final item in conditionCandidates)
+                        if (item['id'] != q['condition']?['question_id'])
+                          DropdownMenuItem(
+                            value: s(item['id']),
+                            child: Text(
+                              s(
+                                item[language == 'ar'
+                                    ? 'label_ar'
+                                    : 'label_en'],
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      final source = conditionCandidates.firstWhere(
+                        (item) => item['id'] == value,
+                      );
+                      final options = ((source['options'] as List?) ?? const [])
+                          .cast<Record>();
+                      setState(
+                        () => rule
+                          ..['question_id'] = value
+                          ..['equals'] = options.first['id'],
+                      );
+                      changed();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: s(rule['equals']),
+                    decoration: InputDecoration(
+                      labelText: t('Matches', 'تطابق'),
+                    ),
+                    items: [
+                      for (final item
+                          in conditionCandidates.firstWhere(
+                                (item) => item['id'] == rule['question_id'],
+                              )['options']
+                              as List)
+                        DropdownMenuItem(
+                          value: s(item['id']),
+                          child: Text(s(item[language == 'ar' ? 'ar' : 'en'])),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => rule['equals'] = value);
+                        changed();
+                      }
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: t('Remove condition', 'حذف الشرط'),
+                  onPressed: () {
+                    setState(
+                      () => ((q['conditions'] as List?) ?? []).remove(rule),
+                    );
+                    changed();
+                  },
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          if (((q['conditions'] as List?) ?? const []).length < 7)
+            OutlinedButton.icon(
+              onPressed: () {
+                final used = <String>{
+                  if (q['condition'] is Map)
+                    s((q['condition'] as Map)['question_id']),
+                  ...((q['conditions'] as List?) ?? const []).map(
+                    (item) => s(item['question_id']),
+                  ),
+                };
+                final candidates = conditionCandidates
+                    .where((item) => !used.contains(s(item['id'])))
+                    .toList();
+                if (candidates.isEmpty) return;
+                final source = candidates.first,
+                    options = ((source['options'] as List?) ?? const [])
+                        .cast<Record>();
+                if (options.isEmpty) return;
+                setState(() {
+                  final rules = ((q['conditions'] as List?) ?? <Record>[]);
+                  rules.add({
+                    'question_id': source['id'],
+                    'equals': options.first['id'],
+                  });
+                  q['conditions'] = rules;
+                  q['condition_operator'] = 'all';
+                });
+                changed();
+              },
+              icon: const Icon(Icons.add),
+              label: Text(t('Add another condition', 'إضافة شرط آخر')),
+            ),
+          if (((q['conditions'] as List?) ?? const []).isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: s(q['condition_operator']).isEmpty
+                  ? 'all'
+                  : s(q['condition_operator']),
+              decoration: InputDecoration(
+                labelText: t('Condition group', 'منطق الشروط'),
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 'all',
+                  child: Text(t('All conditions', 'كل الشروط')),
+                ),
+                DropdownMenuItem(
+                  value: 'any',
+                  child: Text(t('Any condition', 'أي شرط')),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => q['condition_operator'] = value);
+                  changed();
+                }
+              },
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget preview() {
+    final language = previewAr ? 'ar' : 'en';
+    final visibleQuestions = questions.where((q) {
+      final rules = [
+        ...(q['condition'] is Map ? [q['condition']] : const []),
+        ...((q['conditions'] as List?) ?? const []),
+      ];
+      if (rules.isEmpty) return true;
+      final matches = rules.map((rule) {
+        final value = _previewAnswers[s(rule['question_id'])];
+        return value is List
+            ? value.contains(rule['equals'])
+            : value == rule['equals'];
+      }).toList();
+      return q['condition_operator'] == 'any'
+          ? matches.any((value) => value)
+          : matches.every((value) => value);
+    }).toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    t('Applicant preview', 'معاينة المتقدم'),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'العربية',
+                  onPressed: () => setState(() => previewAr = true),
+                  icon: const Text('ع'),
+                ),
+                IconButton(
+                  tooltip: 'English',
+                  onPressed: () => setState(() => previewAr = false),
+                  icon: const Text('EN'),
+                ),
+              ],
+            ),
+            const Divider(),
+            Text(
+              s(draft[previewAr ? 'title_ar' : 'title_en']),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (s(
+              draft[previewAr ? 'description_ar' : 'description_en'],
+            ).isNotEmpty)
+              Text(s(draft[previewAr ? 'description_ar' : 'description_en'])),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final q in visibleQuestions)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 13),
+                      child: _previewField(q, language),
+                    ),
+                ],
+              ),
+            ),
+            OutlinedButton(
+              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    t(
+                      'Preview only. Publish to accept applications.',
+                      'هذه معاينة فقط. انشر النموذج لاستقبال الطلبات.',
+                    ),
+                  ),
+                ),
+              ),
+              child: Text(t('Submit preview', 'إرسال تجريبي')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  final Map<String, dynamic> _previewAnswers = {};
+  Widget _previewField(Record q, String language) {
+    final label = s(q[language == 'ar' ? 'label_ar' : 'label_en']);
+    final hint = q['required'] == true ? '$label *' : label;
+    if (['choice', 'select', 'yes_no'].contains(q['type']))
+      return DropdownButtonFormField<String>(
+        decoration: InputDecoration(labelText: hint),
+        items: [
+          for (final o in ((q['options'] as List?) ?? const []))
+            DropdownMenuItem(value: s(o['id']), child: Text(s(o[language]))),
+        ],
+        onChanged: (v) => setState(() => _previewAnswers[s(q['id'])] = v),
+      );
+    if (q['type'] == 'multi_choice')
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(hint),
+          for (final o in ((q['options'] as List?) ?? const []))
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(s(o[language])),
+              value: ((_previewAnswers[s(q['id'])] as List?) ?? const [])
+                  .contains(o['id']),
+              onChanged: (v) {
+                final values =
+                    ((_previewAnswers[s(q['id'])] as List?) ?? const [])
+                        .toList();
+                v == true ? values.add(o['id']) : values.remove(o['id']);
+                setState(() => _previewAnswers[s(q['id'])] = values);
+              },
+            ),
+        ],
+      );
+    if (q['type'] == 'rating')
+      return DropdownButtonFormField<int>(
+        decoration: InputDecoration(labelText: hint),
+        items: [
+          for (
+            var i = (q['min'] as int?) ?? 1;
+            i <= ((q['max'] as int?) ?? 5);
+            i++
+          )
+            DropdownMenuItem(value: i, child: Text('$i')),
+        ],
+        onChanged: (v) => setState(() => _previewAnswers[s(q['id'])] = v),
+      );
+    if (q['type'] == 'attachment' || q['type'] == 'attachments')
+      return InputDecorator(
+        decoration: InputDecoration(
+          labelText: hint,
+          suffixIcon: const Icon(Icons.attach_file),
+        ),
+        child: Text(t('File upload', 'رفع ملف')),
+      );
+    return TextFormField(
+      key: ValueKey('preview-${q['id']}'),
+      initialValue: s(_previewAnswers[q['id']]),
+      maxLines: q['type'] == 'long_text' ? 3 : 1,
+      keyboardType: q['type'] == 'number'
+          ? TextInputType.number
+          : q['type'] == 'email'
+          ? TextInputType.emailAddress
+          : q['type'] == 'phone'
+          ? TextInputType.phone
+          : TextInputType.text,
+      decoration: InputDecoration(labelText: hint),
+      onChanged: (v) => _previewAnswers[s(q['id'])] = v,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 1150;
+    return PopScope(
+      canPop: saved && !saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) leave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: t('Back', 'رجوع'),
+            onPressed: leave,
+            icon: const Icon(Icons.arrow_back),
+          ),
+          title: Text(t('Form builder', 'محرر النماذج')),
+          actions: [
+            IconButton(
+              tooltip: t('Undo', 'تراجع'),
+              onPressed: undoHistory.length > 1 ? undo : null,
+              icon: const Icon(Icons.undo),
+            ),
+            IconButton(
+              tooltip: t('Redo', 'إعادة'),
+              onPressed: redoHistory.isNotEmpty ? redo : null,
+              icon: const Icon(Icons.redo),
+            ),
+            if (!wide)
+              IconButton(
+                tooltip: mobilePreview
+                    ? t('Edit form', 'تحرير النموذج')
+                    : t('Preview form', 'معاينة النموذج'),
+                onPressed: () => setState(() => mobilePreview = !mobilePreview),
+                icon: Icon(
+                  mobilePreview
+                      ? Icons.edit_outlined
+                      : Icons.visibility_outlined,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                child: Text(
+                  saving
+                      ? t('Saving…', 'جارٍ الحفظ…')
+                      : saved
+                      ? t('All changes saved', 'كل التغييرات محفوظة')
+                      : t('Unsaved changes', 'تغييرات غير محفوظة'),
+                ),
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: saving ? null : saveDraft,
+              icon: const Icon(Icons.save_outlined),
+              label: Text(t('Save', 'حفظ')),
+            ),
+            const SizedBox(width: 10),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (error.isNotEmpty)
+              MaterialBanner(
+                content: Text(error),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => error = ''),
+                    child: Text(t('Dismiss', 'إغلاق')),
+                  ),
+                ],
+              ),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (mobilePreview && !wide)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: preview(),
+                      ),
+                    ),
+                  if (!mobilePreview || wide) ...[
+                    SizedBox(
+                      width: wide ? 265 : 230,
+                      child: Card(
+                        margin: const EdgeInsets.all(10),
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: DropdownButtonFormField<String>(
+                                initialValue: s(draft['language']),
+                                decoration: InputDecoration(
+                                  labelText: t('Form language', 'لغة النموذج'),
+                                ),
+                                items: [
+                                  DropdownMenuItem(
+                                    value: 'both',
+                                    child: Text(
+                                      t(
+                                        'Arabic and English',
+                                        'العربية والإنجليزية',
+                                      ),
+                                    ),
+                                  ),
+                                  const DropdownMenuItem(
+                                    value: 'ar',
+                                    child: Text('العربية'),
+                                  ),
+                                  const DropdownMenuItem(
+                                    value: 'en',
+                                    child: Text('English'),
+                                  ),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => draft['language'] = v);
+                                    changed();
+                                  }
+                                },
+                              ),
+                            ),
+                            Expanded(
+                              child: ReorderableListView.builder(
+                                padding: const EdgeInsets.all(8),
+                                itemCount: questions.length,
+                                onReorderItem: (from, to) {
+                                  setState(() {
+                                    final q = questions.removeAt(from);
+                                    questions.insert(to, q);
+                                    selected = to;
+                                  });
+                                  changed();
+                                },
+                                itemBuilder: (context, index) {
+                                  final q = questions[index];
+                                  return ListTile(
+                                    key: ValueKey(q['id']),
+                                    selected: index == selected,
+                                    leading: const Icon(Icons.drag_indicator),
+                                    title: Text(
+                                      s(q[ar ? 'label_ar' : 'label_en']).isEmpty
+                                          ? t(
+                                              'Untitled question',
+                                              'سؤال بلا عنوان',
+                                            )
+                                          : s(q[ar ? 'label_ar' : 'label_en']),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(s(q['type'])),
+                                    onTap: () =>
+                                        setState(() => selected = index),
+                                  );
+                                },
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: FilledButton.icon(
+                                onPressed: addQuestion,
+                                icon: const Icon(Icons.add),
+                                label: Text(t('Add question', 'إضافة سؤال')),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: wide ? 4 : 5,
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                children: [
+                                  if (draft['language'] != 'ar')
+                                    field(
+                                      t('Form title', 'عنوان النموذج'),
+                                      titleEn,
+                                      onChanged: (v) => draft['title_en'] = v,
+                                    ),
+                                  if (draft['language'] != 'en')
+                                    field(
+                                      t(
+                                        'Form title in Arabic',
+                                        'عنوان النموذج بالعربية',
+                                      ),
+                                      titleAr,
+                                      onChanged: (v) => draft['title_ar'] = v,
+                                    ),
+                                  if (draft['language'] != 'ar')
+                                    field(
+                                      t('Introduction', 'مقدمة'),
+                                      descriptionEn,
+                                      lines: 2,
+                                      onChanged: (v) =>
+                                          draft['description_en'] = v,
+                                    ),
+                                  if (draft['language'] != 'en')
+                                    field(
+                                      t(
+                                        'Introduction in Arabic',
+                                        'المقدمة بالعربية',
+                                      ),
+                                      descriptionAr,
+                                      lines: 2,
+                                      onChanged: (v) =>
+                                          draft['description_ar'] = v,
+                                    ),
+                                  if (draft['language'] != 'ar')
+                                    field(
+                                      t('Privacy notice', 'إشعار الخصوصية'),
+                                      privacyEn,
+                                      lines: 3,
+                                      onChanged: (v) => draft['privacy_en'] = v,
+                                    ),
+                                  if (draft['language'] != 'en')
+                                    field(
+                                      t(
+                                        'Privacy notice in Arabic',
+                                        'إشعار الخصوصية بالعربية',
+                                      ),
+                                      privacyAr,
+                                      lines: 3,
+                                      onChanged: (v) => draft['privacy_ar'] = v,
+                                    ),
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      t(
+                                        'Application deadline',
+                                        'آخر موعد لاستقبال الطلبات',
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      s(draft['expires_at']).isEmpty
+                                          ? t('No deadline', 'بدون موعد نهائي')
+                                          : s(
+                                              draft['expires_at'],
+                                            ).split('T').first,
+                                    ),
+                                    trailing: Wrap(
+                                      children: [
+                                        IconButton(
+                                          tooltip: t(
+                                            'Set deadline',
+                                            'تحديد الموعد',
+                                          ),
+                                          icon: const Icon(
+                                            Icons.event_outlined,
+                                          ),
+                                          onPressed: () async {
+                                            final today = DateTime.now();
+                                            final existing = DateTime.tryParse(
+                                              s(draft['expires_at']),
+                                            );
+                                            final initial =
+                                                existing == null ||
+                                                    existing.isBefore(today)
+                                                ? today
+                                                : existing;
+                                            final value = await showDatePicker(
+                                              context: context,
+                                              initialDate: initial,
+                                              firstDate: DateTime(
+                                                today.year,
+                                                today.month,
+                                                today.day,
+                                              ),
+                                              lastDate: DateTime(
+                                                today.year + 5,
+                                              ),
+                                            );
+                                            if (value != null) {
+                                              setState(
+                                                () => draft['expires_at'] =
+                                                    '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}T23:59:59.000Z',
+                                              );
+                                              changed();
+                                            }
+                                          },
+                                        ),
+                                        if (s(draft['expires_at']).isNotEmpty)
+                                          IconButton(
+                                            tooltip: t(
+                                              'Clear deadline',
+                                              'إزالة الموعد',
+                                            ),
+                                            icon: const Icon(Icons.close),
+                                            onPressed: () {
+                                              setState(
+                                                () =>
+                                                    draft.remove('expires_at'),
+                                              );
+                                              changed();
+                                            },
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (sections.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              t('Pages and sections', 'الصفحات والأقسام'),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            for (var i = 0; i < sections.length; i++)
+                              Card(
+                                child: ExpansionTile(
+                                  title: Text(
+                                    s(
+                                      sections[i][ar ? 'title_ar' : 'title_en'],
+                                    ),
+                                  ),
+                                  trailing: IconButton(
+                                    tooltip: t('Remove section', 'حذف القسم'),
+                                    onPressed: () => removeSection(i),
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
+                                  children: [
+                                    if (draft['language'] != 'ar')
+                                      TextFormField(
+                                        initialValue: s(
+                                          sections[i]['title_en'],
+                                        ),
+                                        decoration: InputDecoration(
+                                          labelText: t(
+                                            'Section title',
+                                            'عنوان القسم',
+                                          ),
+                                        ),
+                                        onChanged: (v) {
+                                          sections[i]['title_en'] = v;
+                                          changed();
+                                        },
+                                      ),
+                                    if (draft['language'] != 'en')
+                                      TextFormField(
+                                        initialValue: s(
+                                          sections[i]['title_ar'],
+                                        ),
+                                        decoration: InputDecoration(
+                                          labelText: t(
+                                            'Section title in Arabic',
+                                            'عنوان القسم بالعربية',
+                                          ),
+                                        ),
+                                        onChanged: (v) {
+                                          sections[i]['title_ar'] = v;
+                                          changed();
+                                        },
+                                      ),
+                                    if (draft['language'] != 'ar')
+                                      TextFormField(
+                                        initialValue: s(
+                                          sections[i]['description_en'],
+                                        ),
+                                        decoration: InputDecoration(
+                                          labelText: t(
+                                            'Instructions',
+                                            'التعليمات',
+                                          ),
+                                        ),
+                                        onChanged: (v) {
+                                          sections[i]['description_en'] = v;
+                                          changed();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: addSection,
+                              icon: const Icon(Icons.add),
+                              label: Text(
+                                t('Add page or section', 'إضافة صفحة أو قسم'),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Card(
+                            child: SizedBox(
+                              height: 620,
+                              child: questionEditor(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (wide)
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 10, 10, 10),
+                          child: preview(),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -3,13 +3,18 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter/services.dart';
+import 'dart:ui' as ui;
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 import 'app_config.dart';
 import 'forms_api.dart';
+import 'form_builder_page.dart';
 import 'model.dart';
 import 'store.dart';
 import 'profile.dart';
+import 'save_file.dart';
 
 class FormsAdminPage extends StatefulWidget {
   const FormsAdminPage({super.key, required this.ar, required this.store});
@@ -28,6 +33,8 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   bool _storeReady = false;
   Timer? refreshTimer;
   bool busy = false;
+  bool loaded = false;
+  String search = '', formFilter = 'all';
   String error = '';
   bool get ar => widget.ar;
   String t(String en, String ar) => this.ar ? ar : en;
@@ -72,6 +79,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
           forms = ((r['items'] as List?) ?? []).cast<Record>();
           inbox = items;
           error = '';
+          loaded = true;
         });
       }
       if (widget.store.loaded && !widget.store.readOnly) {
@@ -96,10 +104,10 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   };
   Future<void> edit([Record? source]) async {
     final draft = source == null ? fresh() : copyRecord(source);
-    final saved = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => FormDraftDialog(api: api, initial: draft, ar: ar),
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => FormBuilderPage(api: api, initial: draft, ar: ar),
+      ),
     );
     if (saved == true) await load();
   }
@@ -122,6 +130,275 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     }
   }
 
+  Future<void> shareForm(Record f) async {
+    final link = publicLink(f);
+    await showDialog<void>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: Text(t('Share recruitment form', 'مشاركة نموذج التوظيف')),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                QrImageView(
+                  data: link.toString(),
+                  version: QrVersions.auto,
+                  size: 220,
+                ),
+                const SizedBox(height: 12),
+                SelectableText(link.toString()),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: link.toString()));
+                if (c.mounted) Navigator.pop(c);
+              },
+              icon: const Icon(Icons.copy),
+              label: Text(t('Copy link', 'نسخ الرابط')),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                launchUrl(
+                  Uri.https('wa.me', '/', {
+                    'text': '${s(f['form']?['title_en'])}\n$link',
+                  }),
+                  mode: LaunchMode.externalApplication,
+                );
+              },
+              icon: const Icon(Icons.chat_outlined),
+              label: const Text('WhatsApp'),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                launchUrl(
+                  Uri(
+                    scheme: 'mailto',
+                    queryParameters: {
+                      'subject': s(f['form']?['title_en']),
+                      'body': link.toString(),
+                    },
+                  ),
+                );
+              },
+              icon: const Icon(Icons.email_outlined),
+              label: Text(t('Email', 'البريد')),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                try {
+                  final data = await QrPainter(
+                    data: link.toString(),
+                    version: QrVersions.auto,
+                    errorCorrectionLevel: QrErrorCorrectLevel.M,
+                  ).toImageData(900, format: ui.ImageByteFormat.png);
+                  if (data != null)
+                    await saveBytes(
+                      'recruitment-form-qr.png',
+                      data.buffer.asUint8List(),
+                      mimeType: 'image/png',
+                    );
+                } catch (e) {
+                  if (c.mounted)
+                    ScaffoldMessenger.of(
+                      c,
+                    ).showSnackBar(SnackBar(content: Text(s(e))));
+                }
+              },
+              icon: const Icon(Icons.download_outlined),
+              label: Text(t('Download PNG', 'تنزيل PNG')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(t('Close', 'إغلاق')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> viewVersions(Record f) async {
+    try {
+      final result = await api.get('staff/forms/${f['form_id']}/versions');
+      final items = ((result['items'] as List?) ?? const []).cast<Record>();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(t('Published versions', 'الإصدارات المنشورة')),
+          content: SizedBox(
+            width: 500,
+            height: 420,
+            child: items.isEmpty
+                ? Text(
+                    t(
+                      'This form has not been published yet.',
+                      'لم يتم نشر هذا النموذج بعد.',
+                    ),
+                  )
+                : ListView(
+                    children: [
+                      for (final item in items)
+                        ListTile(
+                          leading: Icon(
+                            item['active'] == true
+                                ? Icons.public
+                                : Icons.history,
+                          ),
+                          title: Text(
+                            '${s(item['published_at']).split('T').first} · ${item['active'] == true ? t('Current', 'الحالي') : t('Previous', 'سابق')}',
+                          ),
+                          subtitle: Text(s(item['version_id'])),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(t('Close', 'إغلاق')),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    }
+  }
+
+  Future<void> archive(Record f, {bool restore = false}) async {
+    try {
+      if (restore) {
+        await api.post('staff/forms/${f['form_id']}/restore', {});
+      } else {
+        await api.delete('staff/forms/${f['form_id']}');
+      }
+      await load();
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    }
+  }
+
+  Future<void> createTemplate(String kind) async {
+    final template = fresh();
+    final definitions = <String, List<Record>>{
+      'general': [
+        {
+          'type': 'text',
+          'field_key': 'full_name',
+          'label_en': 'Full name',
+          'label_ar': 'الاسم الكامل',
+        },
+        {
+          'type': 'text',
+          'field_key': 'phone',
+          'label_en': 'Phone number',
+          'label_ar': 'رقم الهاتف',
+        },
+        {
+          'type': 'email',
+          'field_key': 'email',
+          'label_en': 'Email',
+          'label_ar': 'البريد الإلكتروني',
+        },
+        {
+          'type': 'select',
+          'field_key': 'department',
+          'label_en': 'Department',
+          'label_ar': 'القسم',
+          'options': [
+            {'en': 'Sales', 'ar': 'المبيعات', 'id': uuid()},
+            {'en': 'Warehouse', 'ar': 'المستودع', 'id': uuid()},
+          ],
+        },
+        {
+          'type': 'attachments',
+          'field_key': 'cv',
+          'label_en': 'CV and documents',
+          'label_ar': 'السيرة الذاتية والمستندات',
+        },
+      ],
+      'cashier': [
+        {
+          'type': 'text',
+          'field_key': 'full_name',
+          'label_en': 'Full name',
+          'label_ar': 'الاسم الكامل',
+        },
+        {
+          'type': 'phone',
+          'field_key': 'phone',
+          'label_en': 'Phone number',
+          'label_ar': 'رقم الهاتف',
+        },
+        {
+          'type': 'select',
+          'field_key': 'department',
+          'label_en': 'Preferred shift',
+          'label_ar': 'الوردية المفضلة',
+          'options': [
+            {'en': 'Morning', 'ar': 'صباحية', 'id': uuid()},
+            {'en': 'Evening', 'ar': 'مسائية', 'id': uuid()},
+          ],
+        },
+        {
+          'type': 'long_text',
+          'field_key': 'experience',
+          'label_en': 'Relevant experience',
+          'label_ar': 'الخبرة ذات الصلة',
+        },
+      ],
+      'warehouse': [
+        {
+          'type': 'text',
+          'field_key': 'full_name',
+          'label_en': 'Full name',
+          'label_ar': 'الاسم الكامل',
+        },
+        {
+          'type': 'phone',
+          'field_key': 'phone',
+          'label_en': 'Phone number',
+          'label_ar': 'رقم الهاتف',
+        },
+        {
+          'type': 'number',
+          'field_key': 'experience',
+          'label_en': 'Years of warehouse experience',
+          'label_ar': 'سنوات الخبرة في المستودع',
+        },
+        {
+          'type': 'yes_no',
+          'field_key': 'custom',
+          'label_en': 'Can you work night shifts?',
+          'label_ar': 'هل تستطيع العمل في الوردية الليلية؟',
+          'options': [
+            {'en': 'Yes', 'ar': 'نعم', 'id': uuid()},
+            {'en': 'No', 'ar': 'لا', 'id': uuid()},
+          ],
+        },
+      ],
+    };
+    final questions = definitions[kind] ?? definitions['general']!;
+    template['questions'] = questions
+        .map(
+          (q) => <String, dynamic>{
+            'id': uuid(),
+            'required': true,
+            'description': '',
+            'options': q['options'] ?? <Record>[],
+            ...q,
+          },
+        )
+        .toList();
+    await edit(template);
+  }
+
   Uri publicLink(Record f) =>
       (recruitmentFormsPublicOrigin.isNotEmpty
               ? Uri.parse(recruitmentFormsPublicOrigin)
@@ -133,6 +410,38 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
             },
           );
   Widget text(String value) => Text(value, overflow: TextOverflow.ellipsis);
+  String formStatus(Record f) {
+    if (f['archived'] == true) return t('Archived', 'مؤرشف');
+    if (f['active'] == true && f['has_unpublished_changes'] == true)
+      return t('Unpublished edits', 'تعديلات غير منشورة');
+    if (f['active'] == true) return t('Published', 'منشور');
+    if (s(f['latest_published_at']).isNotEmpty) return t('Stopped', 'متوقف');
+    return t('Draft', 'مسودة');
+  }
+
+  List<Record> get visibleForms {
+    final result = forms.where((f) {
+      final title = '${s(f['form']?['title_en'])} ${s(f['form']?['title_ar'])}'
+          .toLowerCase();
+      if (search.trim().isNotEmpty &&
+          !title.contains(search.trim().toLowerCase()))
+        return false;
+      if (formFilter == 'archived') return f['archived'] == true;
+      if (f['archived'] == true) return false;
+      if (formFilter == 'published') return f['active'] == true;
+      if (formFilter == 'draft')
+        return f['active'] != true && s(f['latest_published_at']).isEmpty;
+      if (formFilter == 'stopped')
+        return f['active'] != true && s(f['latest_published_at']).isNotEmpty;
+      return true;
+    }).toList();
+    result.sort(
+      (a, b) =>
+          s(b['form']?['updated_at']).compareTo(s(a['form']?['updated_at'])),
+    );
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -157,6 +466,26 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
               icon: const Icon(Icons.add),
               label: Text(t('New form', 'نموذج جديد')),
             ),
+            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              tooltip: t('Templates', 'قوالب جاهزة'),
+              icon: const Icon(Icons.library_add_outlined),
+              onSelected: createTemplate,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'general',
+                  child: Text(t('General application', 'طلب توظيف عام')),
+                ),
+                PopupMenuItem(
+                  value: 'cashier',
+                  child: Text(t('Cashier application', 'طلب كاشير')),
+                ),
+                PopupMenuItem(
+                  value: 'warehouse',
+                  child: Text(t('Warehouse application', 'طلب مستودع')),
+                ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -177,30 +506,99 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: forms.isEmpty
-                ? Padding(
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          labelText: t('Search forms', 'ابحث في النماذج'),
+                        ),
+                        onChanged: (v) => setState(() => search = v),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 190,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: formFilter,
+                        decoration: InputDecoration(
+                          labelText: t('Status', 'الحالة'),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'all',
+                            child: Text(t('All', 'الكل')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'draft',
+                            child: Text(t('Drafts', 'المسودات')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'published',
+                            child: Text(t('Published', 'المنشورة')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'stopped',
+                            child: Text(t('Stopped', 'المتوقفة')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'archived',
+                            child: Text(t('Archived', 'المؤرشفة')),
+                          ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => formFilter = v ?? 'all'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (busy && !loaded)
+                  const Padding(
+                    padding: EdgeInsets.all(28),
+                    child: CircularProgressIndicator(),
+                  )
+                else if (!loaded && error.isNotEmpty)
+                  Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       t(
-                        'No forms yet. Create a form to start.',
-                        'لا توجد نماذج بعد. أنشئ نموذجاً للبدء.',
+                        'Connect to Google to load forms.',
+                        'اتصل بـGoogle لتحميل النماذج.',
                       ),
                     ),
                   )
-                : Column(
+                else if (visibleForms.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      loaded
+                          ? t('No matching forms.', 'لا توجد نماذج مطابقة.')
+                          : t('Loading forms…', 'جارٍ تحميل النماذج…'),
+                    ),
+                  )
+                else
+                  Column(
                     children: [
-                      for (final f in forms)
+                      for (final f in visibleForms)
                         ListTile(
-                          title: text(s(f['form']?['title_en'])),
+                          title: text(
+                            s(f['form']?[ar ? 'title_ar' : 'title_en']).isEmpty
+                                ? s(f['form']?['title_en'])
+                                : s(f['form']?[ar ? 'title_ar' : 'title_en']),
+                          ),
                           subtitle: text(
-                            '${f['form_id']} · ${f['active'] == true ? t('Published', 'منشور') : t('Draft', 'مسودة')}',
+                            '${formStatus(f)} · ${f['submission_count'] ?? 0} ${t('responses', 'طلب')} · ${s(f['form']?['updated_at']).isEmpty ? '' : s(f['form']?['updated_at']).split('T').first}',
                           ),
                           trailing: Wrap(
                             spacing: 4,
                             children: [
                               IconButton(
                                 tooltip: t('Edit draft', 'تعديل المسودة'),
-                                onPressed: busy
+                                onPressed: busy || f['archived'] == true
                                     ? null
                                     : () => edit(f['form'] as Record),
                                 icon: const Icon(Icons.edit_outlined),
@@ -211,16 +609,54 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                 icon: const Icon(Icons.copy_outlined),
                               ),
                               IconButton(
-                                tooltip: t('Publish or stop', 'نشر أو إيقاف'),
-                                onPressed: busy
+                                tooltip: t('Version history', 'سجل الإصدارات'),
+                                onPressed: () => viewVersions(f),
+                                icon: const Icon(Icons.history),
+                              ),
+                              IconButton(
+                                tooltip: f['archived'] == true
+                                    ? t('Archived', 'مؤرشف')
+                                    : f['active'] == true
+                                    ? (f['has_unpublished_changes'] == true
+                                          ? t(
+                                              'Republish changes',
+                                              'إعادة نشر التعديلات',
+                                            )
+                                          : t(
+                                              'Stop receiving applications',
+                                              'إيقاف استقبال الطلبات',
+                                            ))
+                                    : (f['has_unpublished_changes'] == true ||
+                                              s(
+                                                f['latest_published_at'],
+                                              ).isEmpty
+                                          ? t('Publish', 'نشر')
+                                          : t(
+                                              'Resume applications',
+                                              'استئناف استقبال الطلبات',
+                                            )),
+                                onPressed: busy || f['archived'] == true
                                     ? null
-                                    : () => publish(f, f['active'] != true),
+                                    : () => publish(
+                                        f,
+                                        f['active'] != true ||
+                                            f['has_unpublished_changes'] ==
+                                                true,
+                                      ),
                                 icon: Icon(
                                   f['active'] == true
-                                      ? Icons.pause_circle_outline
+                                      ? (f['has_unpublished_changes'] == true
+                                            ? Icons.publish_outlined
+                                            : Icons.pause_circle_outline)
                                       : Icons.publish_outlined,
                                 ),
                               ),
+                              if (f['active'] == true)
+                                IconButton(
+                                  tooltip: t('Share', 'مشاركة'),
+                                  onPressed: () => shareForm(f),
+                                  icon: const Icon(Icons.share_outlined),
+                                ),
                               if (f['active'] == true)
                                 IconButton(
                                   tooltip: t(
@@ -230,11 +666,29 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                   onPressed: () => launchPublic(publicLink(f)),
                                   icon: const Icon(Icons.open_in_new),
                                 ),
+                              IconButton(
+                                tooltip: f['archived'] == true
+                                    ? t('Restore', 'استعادة')
+                                    : t('Archive', 'أرشفة'),
+                                onPressed: busy
+                                    ? null
+                                    : () => archive(
+                                        f,
+                                        restore: f['archived'] == true,
+                                      ),
+                                icon: Icon(
+                                  f['archived'] == true
+                                      ? Icons.unarchive_outlined
+                                      : Icons.archive_outlined,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                     ],
                   ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 18),
@@ -1097,11 +1551,35 @@ class PublicFormPage extends StatefulWidget {
 class _PublicFormPageState extends State<PublicFormPage> {
   late final api = widget.api ?? FormsApi();
   Record? publication;
-  final answers = <String, dynamic>{}, uploads = <String, XFile>{};
-  bool busy = false, ar = true, done = false;
+  final answers = <String, dynamic>{}, uploads = <String, List<XFile>>{};
+  bool busy = false,
+      ar = true,
+      done = false,
+      choosingFile = false,
+      privacyAccepted = false;
+  int currentSection = 0;
+  final fieldErrors = <String, String>{};
   String error = '', reference = '', requestKey = uuid();
   String? pendingLanguage;
   Record get form => publication!['form'] as Record;
+  List<Record> get sections =>
+      ((form['sections'] as List?) ?? const []).cast<Record>();
+  List<Record> get questions => (form['questions'] as List).cast<Record>();
+  List<Record> sectionQuestions([int? index]) {
+    if (sections.isEmpty) return questions.where(visible).toList();
+    final page = index ?? currentSection, sectionId = sections[page]['id'];
+    return questions
+        .where(
+          (q) =>
+              (q['section_id'] == sectionId ||
+                  (q['section_id'] == null && page == 0)) &&
+              visible(q),
+        )
+        .toList();
+  }
+
+  bool get lastSection =>
+      sections.isEmpty || currentSection >= sections.length - 1;
   String t(String e, String a) => ar ? a : e;
   @override
   void initState() {
@@ -1118,7 +1596,11 @@ class _PublicFormPageState extends State<PublicFormPage> {
   Future<void> load() async {
     try {
       final r = await api.get('public/forms/${widget.formId}');
-      if (mounted) setState(() => publication = r);
+      if (mounted)
+        setState(() {
+          publication = r;
+          ar = s((r['form'] as Map?)?['language']) != 'en';
+        });
     } catch (e) {
       if (mounted) setState(() => error = s(e));
     }
@@ -1128,23 +1610,41 @@ class _PublicFormPageState extends State<PublicFormPage> {
     setState(() {
       answers[key] = value;
       for (final q in (form['questions'] as List).cast<Record>()) {
-        if (q['condition'] is Map && !visible(q)) {
+        if ((q['condition'] is Map ||
+                ((q['conditions'] as List?)?.isNotEmpty ?? false)) &&
+            !visible(q)) {
           answers.remove(s(q['id']));
           uploads.remove(s(q['id']));
-          pendingFiles.remove(s(q['id']));
+          pendingFiles.removeWhere((_, file) => file['question_id'] == q['id']);
         }
       }
       requestKey = uuid();
       pendingLanguage = null;
+      fieldErrors.remove(key);
       error = '';
     });
   }
 
-  bool visible(Record q) =>
-      q['condition'] is! Map ||
-      (answers[s(q['condition']['question_id'])] == q['condition']['equals']);
+  bool visible(Record q) {
+    final rules = [
+      ...(q['condition'] is Map ? [q['condition']] : const []),
+      ...((q['conditions'] as List?) ?? const []),
+    ];
+    if (rules.isEmpty) return true;
+    final matches = rules.map((rule) {
+      final value = answers[s(rule['question_id'])];
+      return value is List
+          ? value.contains(rule['equals'])
+          : value == rule['equals'];
+    }).toList();
+    return q['condition_operator'] == 'any'
+        ? matches.any((value) => value)
+        : matches.every((value) => value);
+  }
+
   Future<void> chooseFile(Record q) async {
     try {
+      setState(() => choosingFile = true);
       final files = await openFiles(
         acceptedTypeGroups: const [
           XTypeGroup(
@@ -1154,49 +1654,148 @@ class _PublicFormPageState extends State<PublicFormPage> {
         ],
       );
       if (files.isEmpty) return;
-      final f = files.first, bytes = await f.readAsBytes();
-      if (bytes.length > 10 * 1024 * 1024) {
-        throw StateError('File exceeds 10 MiB.');
+      final selectedFiles = q['type'] == 'attachments'
+          ? files
+          : files.take(1).toList();
+      final existingQuestionFiles = pendingFiles.entries
+          .where((entry) => entry.value['question_id'] == q['id'])
+          .map((entry) => entry.key)
+          .toList();
+      final otherFileCount = pendingFiles.length - existingQuestionFiles.length;
+      if (otherFileCount + selectedFiles.length > 12)
+        throw StateError('A maximum of 12 attachments is allowed.');
+      for (final key in existingQuestionFiles) pendingFiles.remove(key);
+      final values = <Record>[];
+      for (final f in selectedFiles) {
+        final bytes = await f.readAsBytes();
+        if (bytes.length > 10 * 1024 * 1024)
+          throw StateError('Each file must be 10 MiB or smaller.');
+        final mime = f.name.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : f.name.toLowerCase().endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg';
+        final id = uuid();
+        values.add({
+          'id': id,
+          'question_id': s(q['id']),
+          'name': f.name,
+          'mime': mime,
+          'data': base64Encode(bytes),
+        });
+        uploads.putIfAbsent(s(q['id']), () => []).add(f);
       }
-      final mime = f.name.toLowerCase().endsWith('.pdf')
-          ? 'application/pdf'
-          : f.name.toLowerCase().endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg';
-      final id = uuid();
       setState(() {
-        uploads[s(q['id'])] = f;
-        answers[s(q['id'])] = {'id': id};
+        answers[s(q['id'])] = q['type'] == 'attachments'
+            ? values.map((item) => {'id': item['id']}).toList()
+            : {'id': values.first['id']};
         requestKey = uuid();
         pendingLanguage = null;
         error = '';
       });
-      pendingFiles[s(q['id'])] = {
-        'id': id,
-        'question_id': s(q['id']),
-        'name': f.name,
-        'mime': mime,
-        'data': base64Encode(bytes),
-      };
+      if (q['type'] != 'attachments') uploads[s(q['id'])] = selectedFiles;
+      for (final file in values) pendingFiles[s(file['id'])] = file;
     } catch (e) {
       if (mounted) setState(() => error = s(e));
+    } finally {
+      if (mounted) setState(() => choosingFile = false);
     }
   }
 
   final pendingFiles = <String, Record>{};
-  Future<void> submit() async {
-    for (final q in (form['questions'] as List).cast<Record>()) {
-      if (visible(q) &&
-          q['required'] == true &&
-          (answers[s(q['id'])] == null || answers[s(q['id'])] == '')) {
+  bool validateRequired(List<Record> candidates) {
+    for (final q in candidates) {
+      final value = answers[s(q['id'])];
+      if (q['required'] == true &&
+          (value == null || value == '' || (value is List && value.isEmpty))) {
         setState(
           () => error = t(
-            'Complete the required questions.',
-            'أكمل الأسئلة الإلزامية.',
+            'Complete the required questions on this page.',
+            'أكمل الأسئلة الإلزامية في هذه الصفحة.',
           ),
         );
-        return;
+        return false;
       }
+    }
+    return true;
+  }
+
+  void nextSection() {
+    if (!validateRequired(sectionQuestions())) return;
+    if (currentSection < sections.length - 1)
+      setState(() {
+        currentSection++;
+        error = '';
+      });
+  }
+
+  void previousSection() {
+    if (currentSection > 0)
+      setState(() {
+        currentSection--;
+        error = '';
+      });
+  }
+
+  Future<void> submit() async {
+    final invalid = <String, String>{};
+    for (final q in questions.where(visible)) {
+      final key = s(q['id']), value = answers[key], type = s(q['type']);
+      if (value == null || value == '' || (value is List && value.isEmpty)) {
+        if (q['required'] == true)
+          invalid[key] = t('This answer is required.', 'هذه الإجابة مطلوبة.');
+        continue;
+      }
+      if (type == 'email' &&
+          (value is! String ||
+              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)))
+        invalid[key] = t(
+          'Enter a valid email address.',
+          'أدخل بريداً إلكترونياً صحيحاً.',
+        );
+      if (type == 'phone' &&
+          (value is! String ||
+              !RegExp(r'^\+?[0-9 ()-]{6,30}$').hasMatch(value)))
+        invalid[key] = t(
+          'Enter a valid phone number.',
+          'أدخل رقم هاتف صحيحاً.',
+        );
+      if (type == 'number' &&
+          (value is! num ||
+              !value.isFinite ||
+              (q['min'] is num && value < q['min']) ||
+              (q['max'] is num && value > q['max'])))
+        invalid[key] = t(
+          'Enter a number in the allowed range.',
+          'أدخل رقماً ضمن الحدود المسموح بها.',
+        );
+      if (type == 'rating' &&
+          (value is! int ||
+              value < ((q['min'] as int?) ?? 1) ||
+              value > ((q['max'] as int?) ?? 5)))
+        invalid[key] = t(
+          'Choose a rating in the allowed range.',
+          'اختر تقييماً ضمن الحدود المسموح بها.',
+        );
+    }
+    if (invalid.isNotEmpty) {
+      setState(() {
+        fieldErrors
+          ..clear()
+          ..addAll(invalid);
+        error = t('Review the highlighted answers.', 'راجع الإجابات المحددة.');
+      });
+      return;
+    }
+    final privacy = s(form[ar ? 'privacy_ar' : 'privacy_en']);
+    if (privacy.isNotEmpty && !privacyAccepted) {
+      setState(
+        () => error = t(
+          'Please acknowledge the privacy notice.',
+          'يرجى الإقرار بإشعار الخصوصية.',
+        ),
+      );
+      return;
     }
     setState(() => busy = true);
     pendingLanguage ??= ar ? 'ar' : 'en';
@@ -1230,11 +1829,14 @@ class _PublicFormPageState extends State<PublicFormPage> {
         type = s(q['type']),
         required = q['required'] == true;
     final title = '$label${required ? ' *' : ''}';
-    if (type == 'choice' || type == 'select') {
+    if (['choice', 'select', 'yes_no'].contains(type)) {
       final opts = (q['options'] as List).cast<Record>();
       return DropdownButtonFormField<String>(
         initialValue: answers[id] as String?,
-        decoration: InputDecoration(labelText: title),
+        decoration: InputDecoration(
+          labelText: title,
+          errorText: fieldErrors[id],
+        ),
         items: [
           for (final o in opts)
             DropdownMenuItem(
@@ -1245,12 +1847,106 @@ class _PublicFormPageState extends State<PublicFormPage> {
         onChanged: busy ? null : (v) => changed(id, v),
       );
     }
-    if (type == 'attachment') {
-      final f = uploads[id];
-      return OutlinedButton.icon(
-        onPressed: busy ? null : () => chooseFile(q),
-        icon: const Icon(Icons.attach_file),
-        label: Text(f?.name ?? title, overflow: TextOverflow.ellipsis),
+    if (type == 'multi_choice') {
+      final selected = (answers[id] as List?) ?? const [];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title),
+          for (final option in (q['options'] as List).cast<Record>())
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(s(option[ar ? 'ar' : 'en'])),
+              value: selected.contains(option['id']),
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      final next = selected.toList();
+                      value == true
+                          ? next.add(option['id'])
+                          : next.remove(option['id']);
+                      changed(id, next);
+                    },
+            ),
+          if (fieldErrors[id] != null)
+            Text(fieldErrors[id]!, style: const TextStyle(color: Colors.red)),
+        ],
+      );
+    }
+    if (type == 'rating') {
+      final min = (q['min'] as int?) ?? 1, max = (q['max'] as int?) ?? 5;
+      return DropdownButtonFormField<int>(
+        initialValue: answers[id] as int?,
+        decoration: InputDecoration(
+          labelText: title,
+          errorText: fieldErrors[id],
+        ),
+        items: [
+          for (var value = min; value <= max; value++)
+            DropdownMenuItem(value: value, child: Text('$value')),
+        ],
+        onChanged: busy ? null : (value) => changed(id, value),
+      );
+    }
+    if (type == 'attachment' || type == 'attachments') {
+      final files = uploads[id] ?? const <XFile>[];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          OutlinedButton.icon(
+            onPressed: busy || choosingFile ? null : () => chooseFile(q),
+            icon: const Icon(Icons.attach_file),
+            label: Text(
+              files.isEmpty
+                  ? title
+                  : t(
+                      '${files.length} file(s) selected',
+                      'تم اختيار ${files.length} ملف',
+                    ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (choosingFile) const LinearProgressIndicator(),
+          for (final file in files)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.description_outlined),
+              title: Text(
+                file.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: IconButton(
+                tooltip: t('Remove', 'إزالة'),
+                onPressed: busy
+                    ? null
+                    : () {
+                        setState(() => uploads[id]?.remove(file));
+                        final removed = pendingFiles.entries
+                            .where(
+                              (entry) =>
+                                  entry.value['name'] == file.name &&
+                                  entry.value['question_id'] == id,
+                            )
+                            .map((entry) => entry.key)
+                            .firstOrNull;
+                        if (removed != null) pendingFiles.remove(removed);
+                        if (type == 'attachments') {
+                          answers[id] = pendingFiles.values
+                              .where((item) => item['question_id'] == id)
+                              .map((item) => {'id': item['id']})
+                              .toList();
+                        } else {
+                          answers.remove(id);
+                        }
+                        requestKey = uuid();
+                      },
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          if (fieldErrors[id] != null)
+            Text(fieldErrors[id]!, style: const TextStyle(color: Colors.red)),
+        ],
       );
     }
     if (type == 'date') {
@@ -1259,6 +1955,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
         initialValue: s(answers[id]),
         decoration: InputDecoration(
           labelText: title,
+          errorText: fieldErrors[id],
           suffixIcon: const Icon(Icons.calendar_today),
         ),
         onTap: busy
@@ -1280,15 +1977,42 @@ class _PublicFormPageState extends State<PublicFormPage> {
               },
       );
     }
+    if (type == 'time')
+      return TextFormField(
+        readOnly: true,
+        initialValue: s(answers[id]),
+        decoration: InputDecoration(
+          labelText: title,
+          errorText: fieldErrors[id],
+          suffixIcon: const Icon(Icons.schedule),
+        ),
+        onTap: busy
+            ? null
+            : () async {
+                final selected = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay.now(),
+                );
+                if (selected != null)
+                  changed(
+                    id,
+                    '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}',
+                  );
+              },
+      );
     return TextFormField(
       initialValue: s(answers[id]),
       keyboardType: type == 'number'
           ? TextInputType.number
-          : type == 'text'
+          : type == 'text' || type == 'long_text'
           ? TextInputType.multiline
+          : type == 'email'
+          ? TextInputType.emailAddress
+          : type == 'phone'
+          ? TextInputType.phone
           : TextInputType.text,
-      maxLines: type == 'text' ? 3 : 1,
-      decoration: InputDecoration(labelText: title),
+      maxLines: type == 'long_text' ? 5 : 1,
+      decoration: InputDecoration(labelText: title, errorText: fieldErrors[id]),
       onChanged: (v) =>
           changed(id, type == 'number' ? (double.tryParse(v) ?? v) : v),
     );
@@ -1349,32 +2073,131 @@ class _PublicFormPageState extends State<PublicFormPage> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Align(
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: TextButton(
-                                    onPressed: busy
-                                        ? null
-                                        : () => setState(() => ar = !ar),
-                                    child: Text(ar ? 'English' : 'العربية'),
+                                if (form['language'] == 'both' ||
+                                    form['language'] == null)
+                                  Align(
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: TextButton(
+                                      onPressed: busy
+                                          ? null
+                                          : () => setState(() => ar = !ar),
+                                      child: Text(ar ? 'English' : 'العربية'),
+                                    ),
                                   ),
-                                ),
                                 Text(
-                                  s(form[ar ? 'title_ar' : 'title_en']),
+                                  s(form[ar ? 'title_ar' : 'title_en']).isEmpty
+                                      ? s(form[ar ? 'title_en' : 'title_ar'])
+                                      : s(form[ar ? 'title_ar' : 'title_en']),
                                   style: Theme.of(
                                     context,
                                   ).textTheme.headlineSmall,
                                 ),
-                                const SizedBox(height: 18),
-                                for (final q
-                                    in (form['questions'] as List)
-                                        .cast<Record>())
-                                  if (visible(q))
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 16,
+                                if (s(
+                                  form[ar
+                                      ? 'description_ar'
+                                      : 'description_en'],
+                                ).isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Text(
+                                      s(
+                                        form[ar
+                                            ? 'description_ar'
+                                            : 'description_en'],
                                       ),
-                                      child: field(q),
                                     ),
+                                  ),
+                                const SizedBox(height: 18),
+                                if (sections.length > 1) ...[
+                                  LinearProgressIndicator(
+                                    value:
+                                        (currentSection + 1) / sections.length,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '${t('Page', 'صفحة')} ${currentSection + 1} ${t('of', 'من')} ${sections.length}',
+                                    textAlign: TextAlign.end,
+                                  ),
+                                ],
+                                if (sections.isNotEmpty) ...[
+                                  Text(
+                                    s(
+                                      sections[currentSection][ar
+                                          ? 'title_ar'
+                                          : 'title_en'],
+                                    ),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleLarge,
+                                  ),
+                                  if (s(
+                                    sections[currentSection][ar
+                                        ? 'description_ar'
+                                        : 'description_en'],
+                                  ).isNotEmpty)
+                                    Text(
+                                      s(
+                                        sections[currentSection][ar
+                                            ? 'description_ar'
+                                            : 'description_en'],
+                                      ),
+                                    ),
+                                  const SizedBox(height: 12),
+                                ],
+                                for (final q in sectionQuestions())
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: field(q),
+                                  ),
+                                if (s(
+                                  form[ar ? 'privacy_ar' : 'privacy_en'],
+                                ).isNotEmpty) ...[
+                                  Card(
+                                    color: const Color(0xfffafbfc),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(12),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            t(
+                                              'Privacy notice',
+                                              'إشعار الخصوصية',
+                                            ),
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.titleMedium,
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            s(
+                                              form[ar
+                                                  ? 'privacy_ar'
+                                                  : 'privacy_en'],
+                                            ),
+                                          ),
+                                          CheckboxListTile(
+                                            contentPadding: EdgeInsets.zero,
+                                            value: privacyAccepted,
+                                            onChanged: busy
+                                                ? null
+                                                : (v) => setState(
+                                                    () => privacyAccepted =
+                                                        v == true,
+                                                  ),
+                                            title: Text(
+                                              t(
+                                                'I have read this notice.',
+                                                'قرأت هذا الإشعار.',
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 if (error.isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 12),
@@ -1383,16 +2206,36 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                       style: const TextStyle(color: Colors.red),
                                     ),
                                   ),
-                                FilledButton(
-                                  onPressed: busy ? null : submit,
-                                  child: Text(
-                                    busy
-                                        ? t('Sending…', 'جارٍ الإرسال…')
-                                        : t(
-                                            'Submit application',
-                                            'إرسال الطلب',
-                                          ),
-                                  ),
+                                Row(
+                                  children: [
+                                    if (currentSection > 0)
+                                      OutlinedButton.icon(
+                                        onPressed: busy
+                                            ? null
+                                            : previousSection,
+                                        icon: const Icon(Icons.arrow_back),
+                                        label: Text(t('Back', 'السابق')),
+                                      ),
+                                    const Spacer(),
+                                    if (!lastSection)
+                                      FilledButton.icon(
+                                        onPressed: busy ? null : nextSection,
+                                        icon: const Icon(Icons.arrow_forward),
+                                        label: Text(t('Continue', 'متابعة')),
+                                      )
+                                    else
+                                      FilledButton(
+                                        onPressed: busy ? null : submit,
+                                        child: Text(
+                                          busy
+                                              ? t('Sending…', 'جارٍ الإرسال…')
+                                              : t(
+                                                  'Submit application',
+                                                  'إرسال الطلب',
+                                                ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ),

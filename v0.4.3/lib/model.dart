@@ -19,8 +19,19 @@ String formFieldAnswer(
     if (value == null) return '';
     if (value is Map && s(value['id']).isNotEmpty)
       return 'https://drive.google.com/file/d/${s(value['id'])}/view';
-    if (value is List) return value.map(s).join(', ');
-    if (['choice', 'select'].contains(q['type'])) {
+    if (value is List)
+      return value
+          .map((item) {
+            if (item is Map && s(item['id']).isNotEmpty)
+              return 'https://drive.google.com/file/d/${s(item['id'])}/view';
+            for (final dynamic option in q['options'] as List? ?? const []) {
+              if (option is Map && s(option['id']) == s(item))
+                return s(option[arabic ? 'ar' : 'en']);
+            }
+            return s(item);
+          })
+          .join(', ');
+    if (['choice', 'select', 'yes_no'].contains(q['type'])) {
       for (final dynamic item in q['options'] as List? ?? const []) {
         if (item is Map && s(item['id']) == s(value))
           return s(item[arabic ? 'ar' : 'en']);
