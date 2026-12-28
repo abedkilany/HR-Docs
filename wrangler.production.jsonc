@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ali-baba-recruitment",
+  "main": "v0.4.3/cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "vars": {
+    "HR_APP_ORIGIN": "https://ali-baba-recruitment.alibabasupermarket13.workers.dev",
+    "HR_COMPANY_NAME": "Ali Baba Recruitment",
+    "HR_SOURCE_SPREADSHEET_ID": "1A6BOYXn75BYGVX6fLiTKoAWfh5uqYSxINWee0YwhD3o",
+    "HR_RECORDS_SPREADSHEET_ID": "1gHAXQEa41iywlAP8K-qel2u5LVY01XWUYIe68r1w2lg",
+    "HR_FORMS_WINDOWS_DEBUG": "true",
+    "HR_FORMS_PUBLIC_MAX_HITS": "60",
+    "HR_FORMS_WINDOWS_STAFF_EMAIL": "alibabasupermarket13@gmail.com",
+    "HR_FORMS_APPLICANTS_FOLDER_ID": "1TmgmFGGUpwQ72OZvicZqTH5RHHETOcYX",
+    "HR_FORMS_DATABASE_SPREADSHEET_ID": "1XXvDAX_aRqobL_t-iUEWPcS2-0a642NWOV61eh9zPTw"
+  },
+  "assets": {
+    "directory": "v0.4.3/web_native_project/build/web",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "SESSIONS",
+      "database_name": "ali-baba-recruitment-sessions",
+      "database_id": "ff98c08c-c9e8-43b4-b488-22063612d08e"
+    },
+    {
+      "binding": "FORMS_DB",
+      "database_name": "ali-baba-recruitment-forms",
+      "database_id": "9122b8ac-3d18-439f-8efb-28744256df7b"
+    }
+  ],
+  "observability": { "enabled": false }
+}
