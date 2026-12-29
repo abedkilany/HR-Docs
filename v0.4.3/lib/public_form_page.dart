@@ -20,6 +20,7 @@ class PublicFormPage extends StatefulWidget {
 
 class _PublicFormPageState extends State<PublicFormPage> {
   late final api = widget.api ?? FormsApi();
+  bool get _ownsApi => widget.api == null;
   Record? publication;
   final answers = <String, dynamic>{}, uploads = <String, List<XFile>>{};
   bool busy = false,
@@ -95,7 +96,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
 
   @override
   void dispose() {
-    api.close();
+    if (_ownsApi) api.close();
     super.dispose();
   }
 
