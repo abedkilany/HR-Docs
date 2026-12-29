@@ -33,6 +33,11 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Full Flutter test run: all runnable tests passed except `session_test.dart`'s real Windows Credential Manager round-trip, which is gated on building the native vault with `Build_Windows.ps1`. This precondition was not run as part of UI verification.
 - Windows Debug/Hot Reload remains the intended runtime. This code change has not been published to the official Web site and has not written production Google data.
 
-## Remaining acceptance boundary
+## Follow-up: delete and archive responsiveness
 
-The code and synthetic tests do not prove a live Drive image upload or a production Web deployment. Keep the official Web update pending owner acceptance. No live application submission was created for this work.
+- Commit `3e0e265` adds permanent deletion from the Deleted tab. It clears the matching form and version rows from the Forms database after the form is soft-deleted and inactive. Submission rows, their embedded form snapshots, answers, request receipts, and Drive attachments are preserved.
+- Archive, soft-delete, restore, and permanent-delete actions refresh only the forms list. Automatic insertion of incoming applications continues asynchronously and no longer blocks these actions.
+- Production Worker and Web were deployed under version `bc96be6a-01e3-435c-8626-47ae01827173`. The production root returned HTTP 200 and the public forms API returned `PASS`; it reported zero currently active public forms at verification time.
+- Unauthenticated probes for archive, delete, and permanent-delete routes returned `401 not_connected`. These verified route recognition without mutating a form. No authenticated deletion or archive operation was executed.
+- Flutter analysis passed and the production Web build completed. Browser tests were deferred for this deployment. Windows Debug received the Forms administration update through Hot Reload.
+- No live application submission was created. Confirm active form publication state in the HR application if the public catalogue is expected to contain active forms.
