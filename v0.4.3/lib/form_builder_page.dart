@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -34,7 +33,6 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       descriptionAr,
       privacyEn,
       privacyAr;
-  Timer? saveTimer;
   int revision = 0;
   final List<Record> undoHistory = [];
   final List<Record> redoHistory = [];
@@ -131,6 +129,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     super.initState();
     activeNow = widget.active;
     hasPublishedNow = widget.hasPublishedVersion;
+    saved = true;
     draft = copyRecord(widget.initial);
     draft.putIfAbsent('language', () => 'both');
     draft.putIfAbsent('description_en', () => '');
@@ -155,7 +154,6 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
 
   @override
   void dispose() {
-    saveTimer?.cancel();
     titleEn.dispose();
     titleAr.dispose();
     descriptionEn.dispose();
@@ -182,8 +180,6 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       saved = false;
       error = '';
     });
-    saveTimer?.cancel();
-    saveTimer = Timer(const Duration(milliseconds: 900), saveDraft);
   }
 
   void restoreHistory(Record value) {
@@ -204,8 +200,6 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     revision++;
     saved = false;
     error = '';
-    saveTimer?.cancel();
-    saveTimer = Timer(const Duration(milliseconds: 900), saveDraft);
   }
 
   void undo() {
@@ -227,14 +221,11 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   }
 
   Future<void> saveDraft() async {
-    if (saving) {
-      saveTimer?.cancel();
-      saveTimer = Timer(const Duration(milliseconds: 350), saveDraft);
-      return;
-    }
+    if (saving) return;
     final currentRevision = revision;
     setState(() {
       saving = true;
+      saved = false;
       error = '';
     });
     try {
@@ -257,49 +248,54 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         });
     } finally {
       if (mounted) setState(() => saving = false);
-      if (mounted && revision != currentRevision) {
-        saveTimer?.cancel();
-        saveTimer = Timer(const Duration(milliseconds: 350), saveDraft);
-      }
     }
   }
 
   Future<void> leave() async {
-    saveTimer?.cancel();
-    if (!saved) {
-      await saveDraft();
-      if (!saved) {
-        if (!mounted) return;
-        final leaveAnyway = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text(t('Changes are not saved', 'التغييرات لم تُحفظ')),
-            content: Text(
-              t(
-                'The latest edits could not be saved. Leave and discard them?',
-                'تعذر حفظ آخر التعديلات. هل تريد المغادرة وفقدانها؟',
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(t('Keep editing', 'متابعة التحرير')),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(t('Leave', 'مغادرة')),
-              ),
-            ],
+    if (saved && !saving) {
+      if (mounted) Navigator.of(context).pop(true);
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('Unsaved changes', 'تغييرات غير محفوظة')),
+        content: Text(
+          t(
+            'Save your changes before leaving?',
+            'هل تريد حفظ التغييرات قبل المغادرة؟',
           ),
-        );
-        if (leaveAnyway != true) return;
-      }
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'keep'),
+            child: Text(t('Keep editing', 'متابعة التحرير')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'discard'),
+            child: Text(t('Discard changes', 'تجاهل التغييرات')),
+          ),
+          FilledButton(
+            onPressed: saving ? null : () => Navigator.pop(context, 'save'),
+            child: Text(t('Save and leave', 'حفظ ومغادرة')),
+          ),
+        ],
+      ),
+    );
+    if (choice == 'discard' && mounted) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    if (choice == 'save') {
+      await saveDraft();
+      if (!saved || !mounted) return;
+    } else {
+      return;
     }
     if (mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> publishOrResume() async {
-    saveTimer?.cancel();
     if (!saved) {
       await saveDraft();
       if (!saved) return;
