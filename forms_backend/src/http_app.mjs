@@ -88,6 +88,8 @@ export function createFormsHandler({ service, secret = '', origin = '', now = ()
       if (request.method === 'POST' && softDelete) return json(200, { status: 'PASS', form: await service.deleteForm(softDelete[1], principal) });
       const restoreDeleted = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/restore-deleted$/.exec(path);
       if (request.method === 'POST' && restoreDeleted) return json(200, { status: 'PASS', form: await service.restoreDeleted(restoreDeleted[1], principal) });
+      const permanentDelete = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/permanent-delete$/.exec(path);
+      if (request.method === 'POST' && permanentDelete) return json(200, { status: 'PASS', result: await service.permanentlyDeleteForm(permanentDelete[1]) });
       const archiveAction = /^\/api\/staff\/forms\/([0-9a-f-]{36})\/archive$/.exec(path);
       if (request.method === 'POST' && archiveAction) return json(200, { status: 'PASS', form: await service.archive(archiveAction[1], principal) });
       const archive = /^\/api\/staff\/forms\/([0-9a-f-]{36})$/.exec(path);

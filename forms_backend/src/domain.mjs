@@ -224,6 +224,15 @@ export class FormService {
     await this.store.saveDraft(next);
     return next;
   }
+  async permanentlyDeleteForm(formId) {
+    return this.serial(async () => {
+      const draft = await this.store.getDraft(formId);
+      if (draft && draft.deleted !== true) throw new HttpError(409, 'FORM_MUST_BE_DELETED_FIRST');
+      if ((await this.store.getPublication(formId))?.active) throw new HttpError(409, 'FORM_STILL_ACTIVE');
+      await this.store.permanentlyDeleteForm(formId);
+      return { id: formId, permanently_deleted: true, submissions_preserved: true };
+    });
+  }
   submit(formId, versionId, payload) {
     if (!this.requestCoordinator) return this.serial(() => this.submitOnce(formId, versionId, payload));
     return this.submitOnce(formId, versionId, payload);

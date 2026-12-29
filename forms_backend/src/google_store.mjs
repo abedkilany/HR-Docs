@@ -73,8 +73,9 @@ export class GoogleWorkspaceStore {
         const value = JSON.parse(row[4]);
         if (submissionMap.has(row[0]) || value.id !== row[0] || value.reference !== row[1] || value.form_id !== row[2] || value.version_id !== row[3] || !Array.isArray(value.attachments) || typeof value.applicant_folder_id !== 'string' || !value.applicant_folder_id) throw new Error();
         const publication = versions.slice(1).find(v => v[0] === value.form_id && v[1] === value.version_id);
-        if (!publication) throw new Error();
-        const form = JSON.parse(publication[3]).form; validateStoredSubmission(form, value);
+        const form = publication ? JSON.parse(publication[3]).form : value.form;
+        if (!form || form.id !== value.form_id) throw new Error();
+        validateStoredSubmission(form, value);
         if (requestMap.size) { const receipt = [...requestMap.values()].find(r => r.submission_id === value.id); if (!receipt || receipt.state !== 'complete' || receipt.fingerprint == null) throw new Error(); }
         submissionMap.set(value.id, value);
       } catch { throw new HttpError(503, 'DATABASE_SUBMISSION_RECORD_INVALID'); }
@@ -90,6 +91,24 @@ export class GoogleWorkspaceStore {
   jsonRows(rows, keyIndex, valueIndex) { return rows.slice(1).filter(row => row[keyIndex]).map(row => ({ key: row[keyIndex], value: row[valueIndex], row })); }
   async getDraft(formId) { const rows = await this.rows('Forms'); const found = rows.slice(1).find(r => r[0] === formId); return found ? JSON.parse(found[1]) : null; }
   async saveDraft(form) { const rows = await this.rows('Forms'), i = rows.findIndex((r, n) => n > 0 && r[0] === form.id); const row = [form.id, JSON.stringify(form)]; if (i < 0) await this.append('Forms', row); else await this.replace('Forms', i + 1, row); }
+  async permanentlyDeleteForm(formId) {
+    const [forms, versions] = await Promise.all([this.rows('Forms'), this.rows('Versions')]);
+    const ranges = [];
+    for (const [tab, rows] of [['Forms', forms], ['Versions', versions]]) {
+      for (let index = 1; index < rows.length; index++) {
+        if (rows[index]?.[0] === formId) ranges.push(`'${tab}'!A${index + 1}:Z${index + 1}`);
+      }
+    }
+    if (ranges.length) {
+      await this.call(`https://sheets.googleapis.com/v4/spreadsheets/${this.spreadsheetId}/values:batchClear`, {
+        method: 'POST', body: JSON.stringify({ ranges }),
+      });
+    }
+    const [verifiedForms, verifiedVersions] = await Promise.all([this.rows('Forms'), this.rows('Versions')]);
+    if ([...verifiedForms.slice(1), ...verifiedVersions.slice(1)].some(row => row[0] === formId)) {
+      throw new HttpError(503, 'FORM_DELETE_UNCONFIRMED');
+    }
+  }
   async getVersion(formId, versionId) { const rows = await this.rows('Versions'); const row = rows.slice(1).find(r => r[0] === formId && r[1] === versionId); if (row?.[2] !== 'true') return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === versionId && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
   async getPublication(formId) { const rows = await this.rows('Versions'), candidates = rows.slice(1).filter(r => r[0] === formId && r[2] === 'true'); if (candidates.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS'); const row = candidates[0]; if (!row) return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === row[1] && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
   async listForms() {

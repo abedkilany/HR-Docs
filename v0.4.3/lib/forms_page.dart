@@ -141,17 +141,37 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
         });
       }
       if (widget.store.loaded && !widget.store.readOnly) {
-        for (final item in items.where(
-          (x) => s(x['converted_application_id']).isEmpty,
-        )) {
-          await convertSubmission(item);
-        }
+        unawaited(_convertPending(items));
       }
     } catch (e) {
       if (mounted) setState(() => error = s(e));
     } finally {
       _loading = false;
       if (mounted) setState(() => refreshing = false);
+    }
+  }
+
+  Future<void> _convertPending(List<Record> items) async {
+    for (final item in items.where(
+      (item) => s(item['converted_application_id']).isEmpty,
+    )) {
+      await convertSubmission(item);
+    }
+  }
+
+  Future<void> refreshFormsOnly() async {
+    if (!widget.store.loaded || widget.store.readOnly || !api.available) return;
+    try {
+      final response = await api.get('staff/forms');
+      if (mounted) {
+        setState(() {
+          forms = ((response['items'] as List?) ?? []).cast<Record>();
+          error = '';
+          loaded = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
     }
   }
 
@@ -192,7 +212,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    if (mounted) await load();
+    if (mounted) await refreshFormsOnly();
   }
 
   Future<void> publish(Record f, bool active) async {
@@ -204,7 +224,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    if (mounted) await load();
+    if (mounted) await refreshFormsOnly();
   }
 
   Future<void> shareForm(Record f) async {
@@ -361,7 +381,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    if (mounted) await load();
+    if (mounted) await refreshFormsOnly();
   }
 
   Future<void> createTemplate(String kind) async {
@@ -950,6 +970,9 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                   case 'restore_deleted':
                                     restoreDeleted(f);
                                     break;
+                                  case 'permanent_delete':
+                                    permanentlyDelete(f);
+                                    break;
                                 }
                               },
                               itemBuilder: (_) => [
@@ -1014,6 +1037,18 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                       t(
                                         'Restore deleted form',
                                         'استعادة النموذج المحذوف',
+                                      ),
+                                    ),
+                                  ),
+                                if (isDeleted)
+                                  PopupMenuItem(
+                                    value: 'permanent_delete',
+                                    child: Text(
+                                      t('Delete permanently', 'حذف نهائي'),
+                                      style: TextStyle(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.error,
                                       ),
                                     ),
                                   ),
@@ -1279,7 +1314,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    if (mounted) await load();
+    if (mounted) await refreshFormsOnly();
   }
 
   Future<void> restoreDeleted(Record f) async {
@@ -1291,7 +1326,57 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    if (mounted) await load();
+    if (mounted) await refreshFormsOnly();
+  }
+
+  Future<void> permanentlyDelete(Record f) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(t('Delete form permanently?', 'حذف النموذج نهائياً؟')),
+        content: Text(
+          t(
+            'The form and its version history will be removed permanently. Submitted applications and their attachments will remain in HR.',
+            'سيُحذف النموذج وسجل إصداراته نهائياً. ستبقى الطلبات المقدمة ومرفقاتها محفوظة في HR.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(t('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(t('Delete permanently', 'حذف نهائي')),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    setState(() => busy = true);
+    try {
+      await api.post('staff/forms/${f['form_id']}/permanent-delete', {});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              t(
+                'Form deleted; submissions were preserved.',
+                'حُذف النموذج وبقيت الطلبات محفوظة.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    if (mounted) await refreshFormsOnly();
   }
 
   Future<void> openApplicant(String id) async {
@@ -1331,8 +1416,9 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   Future<void> convertSubmission(Record item) async {
     final submissionId = s(item['id']);
     if (submissionId.isEmpty) return;
+    if (!converting.add(submissionId)) return;
     final applicantId = 'M-$submissionId';
-    setState(() => converting.add(submissionId));
+    if (mounted) setState(() {});
     try {
       final existing = widget.store.records[applicantId];
       if (existing == null) {

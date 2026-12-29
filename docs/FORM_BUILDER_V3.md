@@ -8,7 +8,7 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 
 - Forms administration now has separate Forms, Incoming applications, Archived, and Deleted tabs. Forms and inbox use bounded lazy lists with independent scroll state, and the inbox keeps its filtering and ordering controls.
 - Compact administration collapses actions into a menu. Status dropdowns expand within their available width; dirty draft state is separate from receiving status. Stop/resume changes the active publication pointer without publishing edits.
-- Archive and deleted-item actions preserve form versions and submissions. Deleted forms can be restored. Submission counts and localized dates remain visible in the list.
+- Archive and deleted-item actions preserve submissions and attachments. Deleted forms can be restored; a separate permanent-delete action removes the form and its version rows while retaining each submitted record's form snapshot, answers, and Drive attachments. Submission counts and localized dates remain visible in the list.
 - The builder uses a single-column compact workflow for narrow windows and a split editor/preview at desktop widths. On compact windows, HR can switch between the question list and selected question editor. Applicant field mapping is under Advanced settings; the quick HR-field menu creates and maps a ready-made question in one action.
 - Form preview and public applications share `PublicFormPage`. Header, section, question and logo images can be selected from the device and saved as tagged image assets below the verified Ali Baba HR Drive folder. Public asset reads are separated from submission rate limiting.
 - Submission actions stack vertically when the available card width is narrow. The UI retains Arabic/English direction and responsive layout.
@@ -23,6 +23,7 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Receiving can be paused/resumed independently of unpublished edits. Soft deletion preserves history and submissions.
 - Image upload validates format, size, and image signatures; Drive asset location is constrained to an `HR Form Assets` folder under the verified Ali Baba HR parent. No image upload to live Drive was performed for this change.
 - Automatic background refresh does not show the former full-width progress bar or block the interface.
+- Form archive/delete actions refresh only the forms list. Automatic applicant insertion continues in the background and no longer delays those actions.
 
 ## Verification
 
