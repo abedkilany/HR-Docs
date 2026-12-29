@@ -1,8 +1,13 @@
-param([switch]$Run,[switch]$DeferBrowserTests)
+param(
+    [switch]$Run,
+    [switch]$DeferBrowserTests,
+    [string]$AppWorkerHost = 'ali-baba-recruitment.alibabasupermarket13.workers.dev'
+)
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) { throw 'Flutter SDK not found on PATH.' }
 if ($src -match '["''#!$^&*=|,;<>?]') { throw 'Move the project to a path without special characters.' }
+if ($AppWorkerHost -notmatch '^[a-z0-9-]+\.alibabasupermarket13\.workers\.dev$') { throw 'AppWorkerHost must be the exact Cloudflare Workers host for this build.' }
 # The same source files are used for Windows and Web. Generated runner folders are separate.
 $project = Join-Path $src 'web_native_project'
 if (-not (Test-Path (Join-Path $project 'web\index.html'))) {
@@ -51,7 +56,7 @@ try {
     }
     # Deliberately avoid a caching service worker for this private HR application.
     $buildHelp = (flutter build web --help) -join "`n"
-    $flags = @('--release','--no-pub','--no-web-resources-cdn')
+    $flags = @('--release','--no-pub','--no-web-resources-cdn',"--dart-define=HR_APP_WORKER_HOST=$AppWorkerHost")
     if ($buildHelp -match 'pwa-strategy') { $flags += '--pwa-strategy=none' }
     flutter build web @flags
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Web build failed.' }
@@ -64,6 +69,7 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $release 'assets') $font.asset) -PathType Leaf)) { throw "Missing compiled font asset: $($font.asset)" }
     }
     Write-Host 'Arabic font assets verified in release.' -ForegroundColor Green
+    Write-Host "OAuth callback host: $AppWorkerHost/auth/callback"
     Write-Host "Web 0.4.3 acceptance build: $release"
     Write-Host 'Local launch remains disconnected. Deploy together with the matching V0.4.3 Worker.'
     if ($Run) {
