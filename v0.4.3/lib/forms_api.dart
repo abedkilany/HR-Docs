@@ -11,10 +11,12 @@ class FormsApi {
     Uri? origin,
     Future<String?> Function()? authorizationToken,
   }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
        _enabled = enabled,
        _origin = origin,
        _authorizationToken = authorizationToken;
-  final http.Client _client;
+  http.Client _client;
+  final bool _ownsClient;
   final bool? _enabled;
   final Uri? _origin;
   final Future<String?> Function()? _authorizationToken;
@@ -55,17 +57,28 @@ class FormsApi {
       }
       headers['Authorization'] = 'Bearer $token';
     }
-    final response = method == 'GET'
-        ? await _client
+    Future<http.Response> send() => method == 'GET'
+        ? _client
               .get(target, headers: headers)
               .timeout(const Duration(seconds: 30))
         : method == 'DELETE'
-        ? await _client
+        ? _client
               .delete(target, headers: headers)
               .timeout(const Duration(seconds: 90))
-        : await _client
+        : _client
               .post(target, headers: headers, body: jsonEncode(body))
               .timeout(const Duration(seconds: 90));
+    late final http.Response response;
+    try {
+      response = await send();
+    } on http.ClientException catch (error) {
+      if (!_ownsClient ||
+          !error.message.toLowerCase().contains('client is already closed')) {
+        rethrow;
+      }
+      _client = http.Client();
+      response = await send();
+    }
     Record value;
     try {
       value = jsonDecode(utf8.decode(response.bodyBytes)) as Record;
@@ -84,5 +97,7 @@ class FormsApi {
     return value;
   }
 
-  void close() => _client.close();
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 }
