@@ -138,14 +138,12 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     draft.putIfAbsent('privacy_en', () => '');
     draft.putIfAbsent('privacy_ar', () => '');
     draft.putIfAbsent('sections', () => <Record>[]);
-    draft.putIfAbsent(
-      'branding',
-      () => <String, dynamic>{
-        'primary_color': '#e91e2b',
-        'background_color': '#f5f6f8',
-        'font_family': 'default',
-      },
-    );
+    // Keep recruitment forms on the Ali Baba brand identity by default.
+    draft['branding'] = <String, dynamic>{
+      'primary_color': '#e91e2b',
+      'background_color': '#f5f6f8',
+      'font_family': 'default',
+    };
     undoHistory.add(copyRecord(draft));
     titleEn = TextEditingController(text: s(draft['title_en']));
     titleAr = TextEditingController(text: s(draft['title_ar']));
@@ -2254,126 +2252,6 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                           ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Text(
-                                    t('Branding', 'هوية النموذج'),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                  Text(
-                                    t(
-                                      'Ali Baba colors and logo are used by default. Customize them for this form.',
-                                      'تُستخدم ألوان وشعار علي بابا افتراضياً. يمكنك تخصيصها لهذا النموذج.',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  imageUrlField(
-                                    draft['branding'] as Record,
-                                    'logo_url',
-                                    t('Logo image', 'الشعار'),
-                                  ),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextFormField(
-                                          initialValue: s(
-                                            (draft['branding']
-                                                as Map)['primary_color'],
-                                          ),
-                                          decoration: InputDecoration(
-                                            labelText: t(
-                                              'Primary color (#RRGGBB)',
-                                              'اللون الأساسي (#RRGGBB)',
-                                            ),
-                                          ),
-                                          onChanged: (value) => setField(
-                                            draft['branding'] as Record,
-                                            'primary_color',
-                                            value,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: TextFormField(
-                                          initialValue: s(
-                                            (draft['branding']
-                                                as Map)['background_color'],
-                                          ),
-                                          decoration: InputDecoration(
-                                            labelText: t(
-                                              'Background color (#RRGGBB)',
-                                              'لون الخلفية (#RRGGBB)',
-                                            ),
-                                          ),
-                                          onChanged: (value) => setField(
-                                            draft['branding'] as Record,
-                                            'background_color',
-                                            value,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  DropdownButtonFormField<String>(
-                                    key: ValueKey(
-                                      'font-${s((draft['branding'] as Map)['font_family'])}',
-                                    ),
-                                    initialValue:
-                                        s(
-                                          (draft['branding']
-                                              as Map)['font_family'],
-                                        ).isEmpty
-                                        ? 'default'
-                                        : s(
-                                            (draft['branding']
-                                                as Map)['font_family'],
-                                          ),
-                                    decoration: InputDecoration(
-                                      labelText: t('Font', 'الخط'),
-                                    ),
-                                    items: [
-                                      DropdownMenuItem(
-                                        value: 'default',
-                                        child: Text(
-                                          t(
-                                            'Application default',
-                                            'الخط الافتراضي',
-                                          ),
-                                        ),
-                                      ),
-                                      const DropdownMenuItem(
-                                        value: 'Arial',
-                                        child: Text('Arial'),
-                                      ),
-                                      const DropdownMenuItem(
-                                        value: 'Georgia',
-                                        child: Text('Georgia'),
-                                      ),
-                                      const DropdownMenuItem(
-                                        value: 'Segoe UI',
-                                        child: Text('Segoe UI'),
-                                      ),
-                                    ],
-                                    onChanged: (value) {
-                                      if (value != null)
-                                        setField(
-                                          draft['branding'] as Record,
-                                          'font_family',
-                                          value,
-                                        );
-                                    },
                                   ),
                                 ],
                               ),
