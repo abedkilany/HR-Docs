@@ -879,14 +879,17 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     TextEditingController controller, {
     int lines = 1,
     ValueChanged<String>? onChanged,
-  }) => TextField(
-    controller: controller,
-    maxLines: lines,
-    decoration: InputDecoration(labelText: label),
-    onChanged: (_) {
-      onChanged?.call(controller.text);
-      changed();
-    },
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: controller,
+      maxLines: lines,
+      decoration: InputDecoration(labelText: label),
+      onChanged: (_) {
+        onChanged?.call(controller.text);
+        changed();
+      },
+    ),
   );
 
   Widget imagePreview(String value, {double height = 150}) {
@@ -978,61 +981,64 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       fieldKey,
       () => TextEditingController(text: s(target[key])),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextFormField(
-          key: ValueKey('image-$fieldKey'),
-          controller: controller,
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(
-            labelText: label,
-            helperText: imageError ?? ' ',
-            helperStyle: TextStyle(
-              color: imageError == null
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
-                  : Theme.of(context).colorScheme.error,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextFormField(
+            key: ValueKey('image-$fieldKey'),
+            controller: controller,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: label,
+              helperText: imageError ?? ' ',
+              helperStyle: TextStyle(
+                color: imageError == null
+                    ? Theme.of(context).colorScheme.onSurfaceVariant
+                    : Theme.of(context).colorScheme.error,
+              ),
+            ),
+            onChanged: (value) {
+              final candidate = value.trim();
+              if (!validImageUrl(candidate)) {
+                setState(
+                  () => imageInputErrors[fieldKey] = t(
+                    'Use a complete HTTPS image URL or upload a file.',
+                    'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
+                  ),
+                );
+                return;
+              }
+              imageInputErrors.remove(fieldKey);
+              if (candidate.isEmpty) {
+                target.remove(key);
+                changed();
+              } else {
+                setField(target, key, candidate);
+              }
+            },
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: uploadingImage ? null : () => uploadImage(target, key),
+              icon: uploadingImage
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.upload_file_outlined),
+              label: Text(
+                uploadingImage
+                    ? t('Uploading image…', 'جارٍ رفع الصورة…')
+                    : t('Upload from device', 'رفع من الجهاز'),
+              ),
             ),
           ),
-          onChanged: (value) {
-            final candidate = value.trim();
-            if (!validImageUrl(candidate)) {
-              setState(
-                () => imageInputErrors[fieldKey] = t(
-                  'Use a complete HTTPS image URL or upload a file.',
-                  'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
-                ),
-              );
-              return;
-            }
-            imageInputErrors.remove(fieldKey);
-            if (candidate.isEmpty) {
-              target.remove(key);
-              changed();
-            } else {
-              setField(target, key, candidate);
-            }
-          },
-        ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: uploadingImage ? null : () => uploadImage(target, key),
-            icon: uploadingImage
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.upload_file_outlined),
-            label: Text(
-              uploadingImage
-                  ? t('Uploading image…', 'جارٍ رفع الصورة…')
-                  : t('Upload from device', 'رفع من الجهاز'),
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1074,29 +1080,35 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                     ],
                   ),
                   if (draft['language'] != 'ar')
-                    TextFormField(
-                      initialValue: s(options[i]['en']),
-                      decoration: InputDecoration(
-                        labelText: t(
-                          'Option label in English',
-                          'عنوان الخيار بالإنجليزية',
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: TextFormField(
+                        initialValue: s(options[i]['en']),
+                        decoration: InputDecoration(
+                          labelText: t(
+                            'Option label in English',
+                            'عنوان الخيار بالإنجليزية',
+                          ),
                         ),
+                        onChanged: (v) {
+                          options[i]['en'] = v;
+                          changed();
+                        },
                       ),
-                      onChanged: (v) {
-                        options[i]['en'] = v;
-                        changed();
-                      },
                     ),
                   if (draft['language'] != 'en')
-                    TextFormField(
-                      initialValue: s(options[i]['ar']),
-                      decoration: InputDecoration(
-                        labelText: t('Option in Arabic', 'الخيار بالعربية'),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: TextFormField(
+                        initialValue: s(options[i]['ar']),
+                        decoration: InputDecoration(
+                          labelText: t('Option in Arabic', 'الخيار بالعربية'),
+                        ),
+                        onChanged: (v) {
+                          options[i]['ar'] = v;
+                          changed();
+                        },
                       ),
-                      onChanged: (v) {
-                        options[i]['ar'] = v;
-                        changed();
-                      },
                     ),
                 ],
               ),
@@ -1158,35 +1170,44 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         ),
         const SizedBox(height: 14),
         if (language != 'ar')
-          TextFormField(
-            initialValue: s(q['label_en']),
-            decoration: InputDecoration(
-              labelText: t(
-                'Question title in English',
-                'عنوان السؤال بالإنجليزية',
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextFormField(
+              initialValue: s(q['label_en']),
+              decoration: InputDecoration(
+                labelText: t(
+                  'Question title in English',
+                  'عنوان السؤال بالإنجليزية',
+                ),
               ),
+              onChanged: (v) => setField(q, 'label_en', v),
             ),
-            onChanged: (v) => setField(q, 'label_en', v),
           ),
         if (language != 'en')
-          TextFormField(
-            initialValue: s(q['label_ar']),
-            decoration: InputDecoration(
-              labelText: t('Question in Arabic', 'السؤال بالعربية'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: TextFormField(
+              initialValue: s(q['label_ar']),
+              decoration: InputDecoration(
+                labelText: t('Question in Arabic', 'السؤال بالعربية'),
+              ),
+              onChanged: (v) => setField(q, 'label_ar', v),
             ),
-            onChanged: (v) => setField(q, 'label_ar', v),
           ),
         const SizedBox(height: 10),
-        TextFormField(
-          initialValue: s(q['description']),
-          maxLines: 2,
-          decoration: InputDecoration(
-            labelText: t(
-              'Description or instructions in English',
-              'الوصف أو التعليمات بالإنجليزية',
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextFormField(
+            initialValue: s(q['description']),
+            maxLines: 2,
+            decoration: InputDecoration(
+              labelText: t(
+                'Description or instructions in English',
+                'الوصف أو التعليمات بالإنجليزية',
+              ),
             ),
+            onChanged: (v) => setField(q, 'description', v),
           ),
-          onChanged: (v) => setField(q, 'description', v),
         ),
         imageUrlField(q, 'image_url', t('Question image', 'صورة السؤال')),
         const SizedBox(height: 12),
@@ -2413,69 +2434,89 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                   ),
                                   children: [
                                     if (draft['language'] != 'ar')
-                                      TextFormField(
-                                        initialValue: s(
-                                          sections[i]['title_en'],
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
                                         ),
-                                        decoration: InputDecoration(
-                                          labelText: t(
-                                            'Section title in English',
-                                            'عنوان القسم بالإنجليزية',
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            sections[i]['title_en'],
                                           ),
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Section title in English',
+                                              'عنوان القسم بالإنجليزية',
+                                            ),
+                                          ),
+                                          onChanged: (v) {
+                                            sections[i]['title_en'] = v;
+                                            changed();
+                                          },
                                         ),
-                                        onChanged: (v) {
-                                          sections[i]['title_en'] = v;
-                                          changed();
-                                        },
                                       ),
                                     if (draft['language'] != 'en')
-                                      TextFormField(
-                                        initialValue: s(
-                                          sections[i]['title_ar'],
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
                                         ),
-                                        decoration: InputDecoration(
-                                          labelText: t(
-                                            'Section title in Arabic',
-                                            'عنوان القسم بالعربية',
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            sections[i]['title_ar'],
                                           ),
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Section title in Arabic',
+                                              'عنوان القسم بالعربية',
+                                            ),
+                                          ),
+                                          onChanged: (v) {
+                                            sections[i]['title_ar'] = v;
+                                            changed();
+                                          },
                                         ),
-                                        onChanged: (v) {
-                                          sections[i]['title_ar'] = v;
-                                          changed();
-                                        },
                                       ),
                                     if (draft['language'] != 'ar')
-                                      TextFormField(
-                                        initialValue: s(
-                                          sections[i]['description_en'],
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
                                         ),
-                                        decoration: InputDecoration(
-                                          labelText: t(
-                                            'Instructions in English',
-                                            'التعليمات بالإنجليزية',
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            sections[i]['description_en'],
                                           ),
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Instructions in English',
+                                              'التعليمات بالإنجليزية',
+                                            ),
+                                          ),
+                                          onChanged: (v) {
+                                            sections[i]['description_en'] = v;
+                                            changed();
+                                          },
                                         ),
-                                        onChanged: (v) {
-                                          sections[i]['description_en'] = v;
-                                          changed();
-                                        },
                                       ),
                                     if (draft['language'] != 'en')
-                                      TextFormField(
-                                        initialValue: s(
-                                          sections[i]['description_ar'],
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
                                         ),
-                                        maxLines: 2,
-                                        decoration: InputDecoration(
-                                          labelText: t(
-                                            'Instructions in Arabic',
-                                            'التعليمات بالعربية',
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            sections[i]['description_ar'],
                                           ),
+                                          maxLines: 2,
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Instructions in Arabic',
+                                              'التعليمات بالعربية',
+                                            ),
+                                          ),
+                                          onChanged: (v) {
+                                            sections[i]['description_ar'] = v;
+                                            changed();
+                                          },
                                         ),
-                                        onChanged: (v) {
-                                          sections[i]['description_ar'] = v;
-                                          changed();
-                                        },
                                       ),
                                     imageUrlField(
                                       sections[i],
