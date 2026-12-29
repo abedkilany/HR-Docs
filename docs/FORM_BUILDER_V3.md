@@ -13,6 +13,7 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Form preview and public applications share `PublicFormPage`. Header, section, question and logo images can be selected from the device and saved as tagged image assets below the verified Ali Baba HR Drive folder. Public asset reads are separated from submission rate limiting.
 - Submission actions stack vertically when the available card width is narrow. The UI retains Arabic/English direction and responsive layout.
 - Incomplete image URL typing no longer crashes preview or blocks unrelated draft saves. Preview only requests absolute image URLs, the field shows a direct HTTPS-or-upload hint, and autosave omits invalid partial image URLs from its payload until the user finishes them.
+- Image URL inputs retain the same controller and widget identity while typing. The save/error status occupies a fixed-height slot, so autosave state changes do not move the editor fields or steal focus.
 
 ## Regression and safety work
 

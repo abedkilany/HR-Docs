@@ -43,6 +43,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   bool publishing = false;
   bool uploadingImage = false;
   final Map<String, String> imageInputErrors = {};
+  final Map<String, TextEditingController> imageControllers = {};
   late bool activeNow, hasPublishedNow;
   bool localChanges = false, republished = false;
   String error = '';
@@ -119,6 +120,9 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     descriptionAr.dispose();
     privacyEn.dispose();
     privacyAr.dispose();
+    for (final controller in imageControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -141,6 +145,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   }
 
   void restoreHistory(Record value) {
+    for (final controller in imageControllers.values) {
+      controller.dispose();
+    }
+    imageControllers.clear();
     draft = copyRecord(value);
     titleEn.text = s(draft['title_en']);
     titleAr.text = s(draft['title_ar']);
@@ -894,9 +902,15 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       });
       final asset = result['asset'] as Map;
       imageInputErrors.remove('$key-${target['id']}');
-      target[key] = widget.api
-          .uri('public/assets/${s(asset['id'])}')
-          .toString();
+      final url = widget.api.uri('public/assets/${s(asset['id'])}').toString();
+      target[key] = url;
+      final controller = imageControllers['$key-${target['id']}'];
+      if (controller != null) {
+        controller.value = TextEditingValue(
+          text: url,
+          selection: TextSelection.collapsed(offset: url.length),
+        );
+      }
       changed();
     } catch (e) {
       if (mounted) setState(() => error = s(e));
@@ -905,65 +919,77 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     }
   }
 
-  Widget imageUrlField(Record target, String key, String label) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      TextFormField(
-        key: ValueKey('image-${target['id']}-$key-${s(target[key])}'),
-        initialValue: s(target[key]),
-        keyboardType: TextInputType.url,
-        decoration: InputDecoration(
-          labelText: label,
-          errorText:
-              imageInputErrors['$key-${target['id']}'] ??
-              (validImageUrl(s(target[key]).trim())
-                  ? null
-                  : t(
-                      'Use a complete HTTPS image URL or upload a file.',
-                      'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
-                    )),
-        ),
-        onChanged: (value) {
-          final candidate = value.trim();
-          final fieldKey = '$key-${target['id']}';
-          if (!validImageUrl(candidate)) {
-            setState(
-              () => imageInputErrors[fieldKey] = t(
+  Widget imageUrlField(Record target, String key, String label) {
+    final fieldKey = '$key-${target['id']}';
+    final imageError =
+        imageInputErrors[fieldKey] ??
+        (validImageUrl(s(target[key]).trim())
+            ? null
+            : t(
                 'Use a complete HTTPS image URL or upload a file.',
                 'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
-              ),
-            );
-            return;
-          }
-          imageInputErrors.remove(fieldKey);
-          if (candidate.isEmpty) {
-            target.remove(key);
-            changed();
-          } else {
-            setField(target, key, candidate);
-          }
-        },
-      ),
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: OutlinedButton.icon(
-          onPressed: uploadingImage ? null : () => uploadImage(target, key),
-          icon: uploadingImage
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.upload_file_outlined),
-          label: Text(
-            uploadingImage
-                ? t('Uploading image…', 'جارٍ رفع الصورة…')
-                : t('Upload from device', 'رفع من الجهاز'),
+              ));
+    final controller = imageControllers.putIfAbsent(
+      fieldKey,
+      () => TextEditingController(text: s(target[key])),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextFormField(
+          key: ValueKey('image-$fieldKey'),
+          controller: controller,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(
+            labelText: label,
+            helperText: imageError ?? ' ',
+            helperStyle: TextStyle(
+              color: imageError == null
+                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  : Theme.of(context).colorScheme.error,
+            ),
+          ),
+          onChanged: (value) {
+            final candidate = value.trim();
+            if (!validImageUrl(candidate)) {
+              setState(
+                () => imageInputErrors[fieldKey] = t(
+                  'Use a complete HTTPS image URL or upload a file.',
+                  'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
+                ),
+              );
+              return;
+            }
+            imageInputErrors.remove(fieldKey);
+            if (candidate.isEmpty) {
+              target.remove(key);
+              changed();
+            } else {
+              setField(target, key, candidate);
+            }
+          },
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            onPressed: uploadingImage ? null : () => uploadImage(target, key),
+            icon: uploadingImage
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.upload_file_outlined),
+            label: Text(
+              uploadingImage
+                  ? t('Uploading image…', 'جارٍ رفع الصورة…')
+                  : t('Upload from device', 'رفع من الجهاز'),
+            ),
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget optionsEditor(Record q) {
     final options = ((q['options'] as List?) ?? const []).cast<Record>();
@@ -1621,16 +1647,43 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         ),
         body: Column(
           children: [
-            if (error.isNotEmpty)
-              MaterialBanner(
-                content: Text(error),
-                actions: [
-                  TextButton(
-                    onPressed: () => setState(() => error = ''),
-                    child: Text(t('Dismiss', 'إغلاق')),
-                  ),
-                ],
-              ),
+            SizedBox(
+              height: 44,
+              child: error.isEmpty
+                  ? const SizedBox.shrink()
+                  : ColoredBox(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          start: 12,
+                          end: 4,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline,
+                              color: Theme.of(context).colorScheme.error,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                error,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: t('Dismiss', 'إغلاق'),
+                              onPressed: () => setState(() => error = ''),
+                              icon: const Icon(Icons.close, size: 18),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
             Expanded(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -184,7 +184,7 @@ void main() {
           await tester.enterText(
             find.byKey(
               const ValueKey(
-                'image-11111111-1111-4111-8111-111111111111-image_url-ش',
+                'image-image_url-11111111-1111-4111-8111-111111111111',
               ),
             ),
             'رابط غير مكتمل',
@@ -200,6 +200,35 @@ void main() {
             tester.takeException(),
             isNull,
             reason: 'Invalid image URL should not block draft saving',
+          );
+          final imageField = find.byKey(
+            const ValueKey(
+              'image-image_url-11111111-1111-4111-8111-111111111111',
+            ),
+          );
+          final titleField = find.byType(TextField).first;
+          final titleTop = tester.getTopLeft(titleField).dy;
+          await tester.enterText(
+            imageField,
+            'https://images.example.test/logo.png',
+          );
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(
+            (savedForms.last['form'] as Map)['image_url'],
+            'https://images.example.test/logo.png',
+          );
+          expect(tester.getTopLeft(titleField).dy, closeTo(titleTop, 0.5));
+          final editable = tester.widget<EditableText>(
+            find.descendant(
+              of: imageField,
+              matching: find.byType(EditableText),
+            ),
+          );
+          expect(editable.focusNode.hasFocus, isTrue);
+          expect(
+            editable.controller.text,
+            'https://images.example.test/logo.png',
           );
           final firstQuestion = find.text('Synthetic question 000');
           if (firstQuestion.evaluate().isNotEmpty)
