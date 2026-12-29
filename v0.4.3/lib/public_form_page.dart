@@ -365,7 +365,10 @@ class _PublicFormPageState extends State<PublicFormPage> {
     final url = value.trim();
     if (url.isEmpty) return const SizedBox.shrink();
     final uri = Uri.tryParse(url);
-    final sameOrigin = uri != null && uri.origin == api.uri('').origin;
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final sameOrigin = uri.origin == api.uri('').origin;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ClipRRect(
@@ -380,6 +383,14 @@ class _PublicFormPageState extends State<PublicFormPage> {
         ),
       ),
     );
+  }
+
+  Map<String, String>? imageHeaders(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+    return uri.origin == api.uri('').origin
+        ? const {'X-HR-Request': '1'}
+        : null;
   }
 
   Color brandColor(dynamic value, Color fallback) {
@@ -606,6 +617,12 @@ class _PublicFormPageState extends State<PublicFormPage> {
           : baseTheme.textTheme.apply(fontFamily: family),
     );
     final logoUrl = s(branding['logo_url']);
+    final logoUri = Uri.tryParse(logoUrl);
+    final validLogoUrl =
+        logoUri != null &&
+        logoUri.hasScheme &&
+        logoUri.host.isNotEmpty &&
+        (logoUri.scheme == 'https' || logoUri.scheme == 'http');
     return Theme(
       data: publicTheme,
       child: Directionality(
@@ -678,17 +695,13 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                     ),
                                   Align(
                                     alignment: AlignmentDirectional.centerStart,
-                                    child: logoUrl.isNotEmpty
+                                    child: validLogoUrl
                                         ? Image.network(
                                             logoUrl,
                                             height: 60,
                                             width: 150,
                                             fit: BoxFit.contain,
-                                            headers:
-                                                Uri.tryParse(logoUrl)?.origin ==
-                                                    api.uri('').origin
-                                                ? const {'X-HR-Request': '1'}
-                                                : null,
+                                            headers: imageHeaders(logoUrl),
                                             errorBuilder: (_, __, ___) =>
                                                 const SizedBox.shrink(),
                                           )

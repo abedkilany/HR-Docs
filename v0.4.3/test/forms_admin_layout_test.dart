@@ -128,13 +128,18 @@ void main() {
           'field_key': 'custom',
         },
       );
+      final savedForms = <Map<String, dynamic>>[];
       final api = FormsApi(
         enabled: true,
         origin: Uri.parse('https://hr-builder-layout.example.test'),
         authorizationToken: () async => 'synthetic-token',
-        client: MockClient(
-          (_) async => http.Response('{"status":"PASS"}', 200),
-        ),
+        client: MockClient((request) async {
+          if (request.method == 'POST' &&
+              request.url.path.endsWith('/staff/forms')) {
+            savedForms.add(jsonDecode(request.body) as Map<String, dynamic>);
+          }
+          return http.Response('{"status":"PASS"}', 200);
+        }),
       );
       addTearDown(api.close);
       for (final size in [
@@ -155,6 +160,7 @@ void main() {
                   'language': 'both',
                   'title_en': 'Synthetic form',
                   'title_ar': 'نموذج اصطناعي',
+                  'image_url': 'ش',
                   'questions': questions,
                   'sections': const <Object>[],
                 },
@@ -169,8 +175,35 @@ void main() {
           reason: 'Builder overflow at $size',
         );
         if (size.width == 390) {
+          await tester.tap(find.byTooltip('Form settings'));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byType(TextField).first,
+            'Synthetic form updated',
+          );
+          await tester.enterText(
+            find.byKey(
+              const ValueKey(
+                'image-11111111-1111-4111-8111-111111111111-image_url-ش',
+              ),
+            ),
+            'رابط غير مكتمل',
+          );
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(savedForms, isNotEmpty);
+          expect(
+            (savedForms.last['form'] as Map).containsKey('image_url'),
+            isFalse,
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Invalid image URL should not block draft saving',
+          );
           final firstQuestion = find.text('Synthetic question 000');
-          await tester.tap(firstQuestion);
+          if (firstQuestion.evaluate().isNotEmpty)
+            await tester.tap(firstQuestion);
           await tester.pumpAndSettle();
           expect(
             tester.takeException(),

@@ -42,12 +42,38 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   bool mobileQuestionList = true;
   bool publishing = false;
   bool uploadingImage = false;
+  final Map<String, String> imageInputErrors = {};
   late bool activeNow, hasPublishedNow;
   bool localChanges = false, republished = false;
   String error = '';
   int selected = 0, previewSection = 0;
   final List<int> previewHistory = [];
   bool get ar => widget.ar;
+  bool validImageUrl(String value) {
+    if (value.isEmpty) return true;
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        uri.hasScheme &&
+        uri.scheme == 'https' &&
+        uri.userInfo.isEmpty;
+  }
+
+  void removeInvalidImageUrls(Record value) {
+    for (final key in ['image_url', 'logo_url']) {
+      final url = s(value[key]).trim();
+      if (url.isNotEmpty && !validImageUrl(url)) value.remove(key);
+    }
+    for (final item in value.values) {
+      if (item is Map) removeInvalidImageUrls(item.cast<String, dynamic>());
+      if (item is List) {
+        for (final child in item) {
+          if (child is Map)
+            removeInvalidImageUrls(child.cast<String, dynamic>());
+        }
+      }
+    }
+  }
+
   String t(String en, String ar) => this.ar ? ar : en;
   List<Record> get questions => (draft['questions'] as List).cast<Record>();
   List<Record> get sections =>
@@ -168,7 +194,9 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       draft['description_ar'] = descriptionAr.text.trim();
       draft['privacy_en'] = privacyEn.text.trim();
       draft['privacy_ar'] = privacyAr.text.trim();
-      await widget.api.post('staff/forms', {'form': draft});
+      final outgoing = copyRecord(draft);
+      removeInvalidImageUrls(outgoing);
+      await widget.api.post('staff/forms', {'form': outgoing});
       if (mounted && revision == currentRevision) setState(() => saved = true);
     } catch (e) {
       if (mounted)
@@ -865,6 +893,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         },
       });
       final asset = result['asset'] as Map;
+      imageInputErrors.remove('$key-${target['id']}');
       target[key] = widget.api
           .uri('public/assets/${s(asset['id'])}')
           .toString();
@@ -883,9 +912,37 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         key: ValueKey('image-${target['id']}-$key-${s(target[key])}'),
         initialValue: s(target[key]),
         keyboardType: TextInputType.url,
-        decoration: InputDecoration(labelText: label),
-        onChanged: (value) =>
-            setField(target, key, value.trim().isEmpty ? null : value.trim()),
+        decoration: InputDecoration(
+          labelText: label,
+          errorText:
+              imageInputErrors['$key-${target['id']}'] ??
+              (validImageUrl(s(target[key]).trim())
+                  ? null
+                  : t(
+                      'Use a complete HTTPS image URL or upload a file.',
+                      'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
+                    )),
+        ),
+        onChanged: (value) {
+          final candidate = value.trim();
+          final fieldKey = '$key-${target['id']}';
+          if (!validImageUrl(candidate)) {
+            setState(
+              () => imageInputErrors[fieldKey] = t(
+                'Use a complete HTTPS image URL or upload a file.',
+                'استخدم رابط صورة HTTPS كاملاً أو ارفع صورة من الجهاز.',
+              ),
+            );
+            return;
+          }
+          imageInputErrors.remove(fieldKey);
+          if (candidate.isEmpty) {
+            target.remove(key);
+            changed();
+          } else {
+            setField(target, key, candidate);
+          }
+        },
       ),
       Align(
         alignment: AlignmentDirectional.centerStart,
