@@ -13,6 +13,14 @@ String randomToken([int count = 32]) => base64UrlEncode(
 typedef TokenExchange =
     Future<Map<String, dynamic>> Function(Map<String, String> fields);
 
+class GoogleRateLimitException implements Exception {
+  const GoogleRateLimitException();
+
+  @override
+  String toString() =>
+      'Google Sheets is temporarily rate-limiting requests (429). The app will retry automatically.';
+}
+
 class GoogleAuthorizationError implements Exception {
   const GoogleAuthorizationError(this.status, this.code);
   final int status;
@@ -303,6 +311,19 @@ class GoogleSession {
     }
   }
 
+  Duration _retryDelay(String? retryAfter, int attempt) {
+    final seconds = int.tryParse(retryAfter ?? '');
+    if (seconds != null) return Duration(seconds: seconds.clamp(1, 30).toInt());
+    final date = DateTime.tryParse(retryAfter ?? '')?.toUtc();
+    if (date != null) {
+      final remaining = date.difference(DateTime.now().toUtc()).inSeconds;
+      return Duration(seconds: remaining.clamp(1, 30).toInt());
+    }
+    return Duration(seconds: 1 << attempt);
+  }
+
+  GoogleRateLimitException _rateLimited() => const GoogleRateLimitException();
+
   Future<List<int>> get(Uri uri, {int limit = 32 * 1024 * 1024}) async {
     if (uri.scheme != 'https' ||
         !['sheets.googleapis.com', 'www.googleapis.com'].contains(uri.host))
@@ -310,18 +331,27 @@ class GoogleSession {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     try {
-      final req = await client.getUrl(uri);
-      req.followRedirects = false;
-      final used = await token();
-      req.headers.set('Authorization', 'Bearer $used');
-      final res = await req.close().timeout(const Duration(seconds: 45));
-      if (res.statusCode != 200) {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final req = await client.getUrl(uri);
+        req.followRedirects = false;
+        final used = await token();
+        req.headers.set('Authorization', 'Bearer $used');
+        final res = await req.close().timeout(const Duration(seconds: 45));
+        if (res.statusCode == 200) return await readBounded(res, limit);
         if (res.statusCode == 401) _rejectAccess(used);
+        if (res.statusCode == 429 && attempt < 3) {
+          final delay = _retryDelay(res.headers.value('retry-after'), attempt);
+          await res.drain<void>();
+          await Future<void>.delayed(delay);
+          continue;
+        }
+        await res.drain<void>();
+        if (res.statusCode == 429) throw _rateLimited();
         throw StateError(
           'Google request failed (${res.statusCode}). Check account permissions.',
         );
       }
-      return await readBounded(res, limit);
+      throw _rateLimited();
     } finally {
       client.close(force: true);
     }
@@ -403,21 +433,32 @@ class GoogleSession {
         "/v4/spreadsheets/$hrId/values/'App Journal'!A:H:append",
         {'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'},
       );
-      final req = await client.postUrl(uri);
-      req.followRedirects = false;
-      final used = await token();
-      req.headers.set('Authorization', 'Bearer $used');
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({'majorDimension': 'ROWS', 'values': rows}));
-      final res = await req.close().timeout(const Duration(seconds: 90));
-      await readBounded(res, 1024 * 1024);
-      if (res.statusCode != 200) {
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final req = await client.postUrl(uri);
+        req.followRedirects = false;
+        final used = await token();
+        req.headers.set('Authorization', 'Bearer $used');
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode({'majorDimension': 'ROWS', 'values': rows}));
+        final res = await req.close().timeout(const Duration(seconds: 90));
+        if (res.statusCode == 200) {
+          await readBounded(res, 1024 * 1024);
+          return {'appended': true};
+        }
         if (res.statusCode == 401) _rejectAccess(used);
+        if (res.statusCode == 429 && attempt < 3) {
+          final delay = _retryDelay(res.headers.value('retry-after'), attempt);
+          await res.drain<void>();
+          await Future<void>.delayed(delay);
+          continue;
+        }
+        await res.drain<void>();
+        if (res.statusCode == 429) throw _rateLimited();
         throw StateError(
           'Google HR save failed (${res.statusCode}). Check edit permission and reconnect.',
         );
       }
-      return {'appended': true};
+      throw _rateLimited();
     } finally {
       client.close(force: true);
     }
