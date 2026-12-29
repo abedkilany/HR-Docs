@@ -4,13 +4,18 @@ export const QUESTION_TYPES = new Set(['text', 'long_text', 'number', 'phone', '
 export const FIELD_KEYS = new Set(['custom', 'full_name', 'arabic_name', 'birth_date', 'position', 'education', 'department', 'phone', 'email', 'residence', 'experience', 'employment_status', 'expected_salary', 'cv', 'documents']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const text = (v, max = 500) => typeof v === 'string' && v.trim().length <= max;
+const safeImageUrl = value => {
+  if (value == null || value === '') return true;
+  if (!text(value, 2000)) return false;
+  try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
+};
 export const id = () => randomUUID();
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export class HttpError extends Error { constructor(status, code) { super(code); this.status = status; this.code = code; } }
 
 export function validateQuestion(q, language = 'both') {
   if (!q || typeof q !== 'object' || !UUID.test(q.id ?? '') || !QUESTION_TYPES.has(q.type) ||
-      !text(q.label_en ?? '', 240) || (language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000))) throw new HttpError(400, 'INVALID_QUESTION');
+      !text(q.label_en ?? '', 240) || (language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
   if (['choice', 'multi_choice', 'select', 'yes_no'].includes(q.type)) {
     if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
   } else if (q.options != null && (!Array.isArray(q.options) || q.options.length)) throw new HttpError(400, 'UNEXPECTED_OPTIONS');
@@ -25,9 +30,9 @@ export function validateQuestion(q, language = 'both') {
   return q;
 }
 export function validateForm(form) {
-  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 100 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
+  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || !safeImageUrl(form.image_url) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 100 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
   const sections = new Set();
-  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240)) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
+  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240) || !text(section.description_en ?? '', 2000) || !text(section.description_ar ?? '', 2000) || !safeImageUrl(section.image_url)) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
   const ids = new Set(), optionIds = new Set(), fieldKeys = new Set();
   for (const q of form.questions) {
     validateQuestion(q, form.language ?? 'both');
@@ -37,6 +42,20 @@ export function validateForm(form) {
     if (q.field_key && q.field_key !== 'custom') { if (fieldKeys.has(q.field_key)) throw new HttpError(400, 'DUPLICATE_FIELD_KEY'); fieldKeys.add(q.field_key); }
   }
   const byId = new Map(form.questions.map(q => [q.id, q]));
+  const sectionOrder = new Map((form.sections ?? []).map((section, index) => [section.id, index]));
+  for (const section of form.sections ?? []) {
+    const transitions = section.transitions ?? [];
+    if (!Array.isArray(transitions) || transitions.length > 12) throw new HttpError(400, 'INVALID_SECTION_TRANSITIONS');
+    const keys = new Set();
+    for (const transition of transitions) {
+      const source = byId.get(transition?.question_id), targetIndex = sectionOrder.get(transition?.target_section_id);
+      const sourceIsInSection = source && (source.section_id === section.id || (sectionOrder.get(section.id) === 0 && source.section_id == null));
+      if (!sourceIsInSection || !['choice', 'multi_choice', 'select', 'yes_no'].includes(source.type) || !source.options?.some(option => option.id === transition.equals) || targetIndex == null || targetIndex <= sectionOrder.get(section.id)) throw new HttpError(400, 'INVALID_SECTION_TRANSITION');
+      const key = `${transition.question_id}:${transition.equals}`;
+      if (keys.has(key)) throw new HttpError(400, 'DUPLICATE_SECTION_TRANSITION');
+      keys.add(key);
+    }
+  }
   const indegree = new Map(form.questions.map(q => [q.id, 0])), children = new Map(form.questions.map(q => [q.id, []]));
   for (const q of form.questions) {
     const rules = [...(q.condition ? [q.condition] : []), ...(q.conditions ?? [])], parents = new Set();
@@ -57,8 +76,19 @@ export function validateAnswers(form, answers) {
   if (!answers || typeof answers !== 'object' || Array.isArray(answers) || Object.keys(answers).length > form.questions.length) throw new HttpError(400, 'INVALID_ANSWERS');
   const known = new Set(form.questions.map(q => q.id));
   for (const key of Object.keys(answers)) if (!known.has(key)) throw new HttpError(400, 'UNKNOWN_ANSWER');
+  const sections = form.sections ?? [], visitedSections = new Set();
+  if (sections.length) {
+    const sectionIndexes = new Map(sections.map((section, index) => [section.id, index]));
+    let index = 0;
+    while (index < sections.length) {
+      const section = sections[index]; visitedSections.add(section.id);
+      const route = (section.transitions ?? []).find(item => { const value = answers[item.question_id]; return Array.isArray(value) ? value.includes(item.equals) : value === item.equals; });
+      index = route ? sectionIndexes.get(route.target_section_id) : index + 1;
+    }
+  }
   const visible = new Set();
   for (const q of form.questions) {
+    if (q.section_id && visitedSections.size && !visitedSections.has(q.section_id)) continue;
     const rules = [...(q.condition ? [q.condition] : []), ...(q.conditions ?? [])];
     const matches = rules.map(rule => { const source = answers[rule.question_id]; return visible.has(rule.question_id) && (Array.isArray(source) ? source.includes(rule.equals) : source === rule.equals); });
     const show = rules.length === 0 || (q.condition_operator === 'any' ? matches.some(Boolean) : matches.every(Boolean));
@@ -102,7 +132,7 @@ export class FormService {
     const source = await this.store.getDraft(formId); if (!source) throw new HttpError(404, 'FORM_NOT_FOUND');
     const copy = structuredClone(source), questionIds = new Map(copy.questions.map(q => [q.id, id()])), optionIds = new Map(copy.questions.flatMap(q => (q.options ?? []).map(o => [o.id, id()]))), sectionIds = new Map((copy.sections ?? []).map(section => [section.id, id()]));
     copy.id = id(); copy.title_en = copy.title_en ? `${copy.title_en} (Copy)` : ''; copy.title_ar = copy.title_ar ? `${copy.title_ar} (نسخة)` : '';
-    copy.sections = (copy.sections ?? []).map(section => ({ ...section, id: sectionIds.get(section.id) }));
+    copy.sections = (copy.sections ?? []).map(section => ({ ...section, id: sectionIds.get(section.id), ...(section.transitions ? { transitions: section.transitions.map(rule => ({ ...rule, question_id: questionIds.get(rule.question_id), equals: optionIds.get(rule.equals) ?? rule.equals, target_section_id: sectionIds.get(rule.target_section_id) })) } : {}) }));
     copy.questions = copy.questions.map(q => ({ ...q, id: questionIds.get(q.id), ...(q.section_id ? { section_id: sectionIds.get(q.section_id) } : {}), options: q.options?.map(o => ({ ...o, id: optionIds.get(o.id) })), ...(q.condition ? { condition: { ...q.condition, question_id: questionIds.get(q.condition.question_id), equals: optionIds.get(q.condition.equals) ?? q.condition.equals } } : {}), ...(q.conditions ? { conditions: q.conditions.map(rule => ({ ...rule, question_id: questionIds.get(rule.question_id), equals: optionIds.get(rule.equals) ?? rule.equals })) } : {}) }));
     copy.updated_by = actor; delete copy.archived; delete copy.archived_at; await this.store.saveDraft(copy); return copy;
   }

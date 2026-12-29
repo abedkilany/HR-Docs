@@ -58,6 +58,47 @@ test('stable applicant field keys are unique and independent of labels', () => {
   assert.doesNotThrow(()=>validateForm(f)); f.questions[1].field_key='department';
   assert.throws(()=>validateForm(f),e=>e.code==='DUPLICATE_FIELD_KEY');
 });
+test('image URLs must use HTTPS and cannot include embedded credentials', () => {
+  const f = form('Images'); f.image_url = 'https://example.com/header.png';
+  f.questions[0].image_url = 'https://example.com/question.png';
+  assert.doesNotThrow(() => validateForm(f));
+  f.image_url = 'http://example.com/header.png';
+  assert.throws(() => validateForm(f), e => e.code === 'INVALID_FORM');
+  f.image_url = 'https://example.com/header.png';
+  f.questions[0].image_url = 'https://user:pass@example.com/question.png';
+  assert.throws(() => validateForm(f), e => e.code === 'INVALID_QUESTION');
+});
+test('section routes skip unanswered required pages and only route forward', () => {
+  const f = form('Sections'), first = id(), middle = id(), final = id(), answer = f.questions[0].options[0].id;
+  f.sections = [
+    { id: first, title_en: 'Start', title_ar: 'بداية', transitions: [{ question_id: f.questions[0].id, equals: answer, target_section_id: final }] },
+    { id: middle, title_en: 'Middle', title_ar: 'وسط' },
+    { id: final, title_en: 'Final', title_ar: 'نهاية' },
+  ];
+  f.questions[0].section_id = first;
+  f.questions[1].section_id = middle;
+  f.questions.push({ id: id(), type: 'text', label_en: 'Final answer', label_ar: 'إجابة أخيرة', required: true, section_id: final });
+  assert.doesNotThrow(() => validateForm(f));
+  assert.doesNotThrow(() => validateAnswers(f, { [f.questions[0].id]: answer, [f.questions[2].id]: 'done' }));
+  assert.throws(() => validateAnswers(f, { [f.questions[0].id]: f.questions[0].options[1].id }), e => e.code === 'REQUIRED_ANSWER');
+  f.sections[0].transitions[0].target_section_id = first;
+  assert.throws(() => validateForm(f), e => e.code === 'INVALID_SECTION_TRANSITION');
+});
+test('copying a routed form remaps route question, option, and section IDs', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Routed copy'), first = id(), next = id();
+  f.sections = [
+    { id: first, title_en: 'One', title_ar: 'واحد', transitions: [{ question_id: f.questions[0].id, equals: f.questions[0].options[0].id, target_section_id: next }] },
+    { id: next, title_en: 'Two', title_ar: 'اثنان' },
+  ];
+  f.questions[0].section_id = first;
+  await service.saveDraft(f, 'owner');
+  const copy = await service.copyForm(f.id, 'owner'), route = copy.sections[0].transitions[0];
+  assert.notEqual(copy.sections[0].id, first);
+  assert.notEqual(route.question_id, f.questions[0].id);
+  assert.notEqual(route.equals, f.questions[0].options[0].id);
+  assert.equal(route.target_section_id, copy.sections[1].id);
+  assert.doesNotThrow(() => validateForm(copy));
+});
 test('inactive form versions reject submissions even after prior publication', async () => {
   const store=new MemoryStore(), service=new FormService(store), f=form('Stopped'); f.questions=[f.questions[0]];
   await service.saveDraft(f,'owner'); const active=await service.publish(f.id,true,'owner'); await service.publish(f.id,false,'owner');

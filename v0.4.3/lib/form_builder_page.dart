@@ -32,7 +32,8 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   final List<Record> redoHistory = [];
   bool saving = false, saved = false, previewAr = true, mobilePreview = false;
   String error = '';
-  int selected = 0;
+  int selected = 0, previewSection = 0;
+  final List<int> previewHistory = [];
   bool get ar => widget.ar;
   String t(String en, String ar) => this.ar ? ar : en;
   List<Record> get questions => (draft['questions'] as List).cast<Record>();
@@ -74,7 +75,8 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
 
   void changed() {
     final snapshot = copyRecord(draft);
-    if (undoHistory.isEmpty || jsonEncode(undoHistory.last) != jsonEncode(snapshot)) {
+    if (undoHistory.isEmpty ||
+        jsonEncode(undoHistory.last) != jsonEncode(snapshot)) {
       undoHistory.add(snapshot);
       if (undoHistory.length > 50) undoHistory.removeAt(0);
       redoHistory.clear();
@@ -96,7 +98,9 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     descriptionAr.text = s(draft['description_ar']);
     privacyEn.text = s(draft['privacy_en']);
     privacyAr.text = s(draft['privacy_ar']);
-    selected = questions.isEmpty ? -1 : selected.clamp(0, questions.length - 1).toInt();
+    selected = questions.isEmpty
+        ? -1
+        : selected.clamp(0, questions.length - 1).toInt();
     revision++;
     saved = false;
     error = '';
@@ -209,6 +213,11 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     final removed = questions[index];
     setState(() {
       questions.removeAt(index);
+      for (final section in sections) {
+        ((section['transitions'] as List?) ?? <Record>[]).removeWhere(
+          (rule) => rule['question_id'] == removed['id'],
+        );
+      }
       selected = questions.isEmpty
           ? -1
           : (index >= questions.length ? questions.length - 1 : index);
@@ -305,6 +314,13 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   }
 
   void removeInvalidConditions(String sourceId, {Set<String>? validOptions}) {
+    for (final section in sections) {
+      ((section['transitions'] as List?) ?? <Record>[]).removeWhere(
+        (rule) =>
+            rule['question_id'] == sourceId &&
+            (validOptions == null || !validOptions.contains(s(rule['equals']))),
+      );
+    }
     for (final child in questions) {
       final condition = child['condition'];
       if (condition is Map &&
@@ -340,11 +356,215 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     final id = sections[index]['id'];
     setState(() {
       sections.removeAt(index);
+      for (final section in sections) {
+        ((section['transitions'] as List?) ?? <Record>[]).removeWhere(
+          (rule) => rule['target_section_id'] == id,
+        );
+      }
       for (final q in questions)
         if (q['section_id'] == id) q.remove('section_id');
       draft['sections'] = sections;
     });
     changed();
+  }
+
+  void moveSection(int index, int delta) {
+    final destination = index + delta;
+    if (destination < 0 || destination >= sections.length) return;
+    setState(() {
+      final section = sections.removeAt(index);
+      sections.insert(destination, section);
+      final order = {
+        for (var i = 0; i < sections.length; i++) sections[i]['id']: i,
+      };
+      for (var i = 0; i < sections.length; i++) {
+        ((sections[i]['transitions'] as List?) ?? <Record>[]).removeWhere(
+          (rule) => (order[rule['target_section_id']] ?? -1) <= i,
+        );
+      }
+      draft['sections'] = sections;
+    });
+    changed();
+  }
+
+  List<Record> routeQuestions(int sectionIndex) => questions.where((q) {
+    final inSection =
+        q['section_id'] == sections[sectionIndex]['id'] ||
+        (sectionIndex == 0 && q['section_id'] == null);
+    return inSection &&
+        ['choice', 'multi_choice', 'select', 'yes_no'].contains(q['type']) &&
+        ((q['options'] as List?)?.isNotEmpty ?? false);
+  }).toList();
+
+  Widget transitionEditor(int sectionIndex) {
+    final section = sections[sectionIndex];
+    final routes = (section['transitions'] as List?) ?? <Record>[];
+    final candidates = routeQuestions(sectionIndex);
+    final targets = sections.skip(sectionIndex + 1).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          t(
+            'Continue to a section based on an answer',
+            'توجيه إلى قسم حسب الإجابة',
+          ),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        for (var r = 0; r < routes.length; r++) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 190,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey(
+                    'route-q-${section['id']}-$r-${routes[r]['question_id']}',
+                  ),
+                  initialValue:
+                      candidates.any((q) => q['id'] == routes[r]['question_id'])
+                      ? s(routes[r]['question_id'])
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: t('Question', 'السؤال'),
+                  ),
+                  items: [
+                    for (final q in candidates)
+                      DropdownMenuItem(
+                        value: s(q['id']),
+                        child: Text(
+                          s(q[ar ? 'label_ar' : 'label_en']),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    final q = candidates.firstWhere(
+                      (item) => item['id'] == value,
+                    );
+                    setState(() {
+                      routes[r]['question_id'] = value;
+                      routes[r]['equals'] =
+                          ((q['options'] as List).first as Map)['id'];
+                    });
+                    changed();
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey(
+                    'route-option-${section['id']}-$r-${routes[r]['question_id']}-${routes[r]['equals']}',
+                  ),
+                  initialValue:
+                      (candidates
+                                      .where(
+                                        (q) =>
+                                            q['id'] == routes[r]['question_id'],
+                                      )
+                                      .firstOrNull?['options']
+                                  as List?)
+                              ?.any((o) => o['id'] == routes[r]['equals']) ==
+                          true
+                      ? s(routes[r]['equals'])
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: t('Answer', 'الإجابة'),
+                  ),
+                  items: [
+                    for (final q in candidates.where(
+                      (q) => q['id'] == routes[r]['question_id'],
+                    ))
+                      for (final o in (q['options'] as List).cast<Record>())
+                        DropdownMenuItem(
+                          value: s(o['id']),
+                          child: Text(
+                            s(o[ar ? 'ar' : 'en']),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => routes[r]['equals'] = value);
+                      changed();
+                    }
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey(
+                    'route-target-${section['id']}-$r-${routes[r]['target_section_id']}',
+                  ),
+                  initialValue:
+                      targets.any(
+                        (item) => item['id'] == routes[r]['target_section_id'],
+                      )
+                      ? s(routes[r]['target_section_id'])
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: t('Go to section', 'انتقل إلى قسم'),
+                  ),
+                  items: [
+                    for (final target in targets)
+                      DropdownMenuItem(
+                        value: s(target['id']),
+                        child: Text(
+                          s(target[ar ? 'title_ar' : 'title_en']),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => routes[r]['target_section_id'] = value);
+                      changed();
+                    }
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: t('Remove route', 'حذف المسار'),
+                onPressed: () {
+                  setState(() => routes.removeAt(r));
+                  changed();
+                },
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+        ],
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: candidates.isEmpty || targets.isEmpty
+                ? null
+                : () {
+                    final q = candidates.first;
+                    final option = (q['options'] as List).first as Map;
+                    setState(() {
+                      routes.add({
+                        'question_id': q['id'],
+                        'equals': option['id'],
+                        'target_section_id': targets.first['id'],
+                      });
+                      section['transitions'] = routes;
+                    });
+                    changed();
+                  },
+            icon: const Icon(Icons.alt_route),
+            label: Text(t('Add conditional route', 'إضافة مسار شرطي')),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget field(
@@ -361,6 +581,24 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       changed();
     },
   );
+
+  Widget imagePreview(String value, {double height = 150}) {
+    final url = value.trim();
+    if (url.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.network(
+          url,
+          height: height,
+          width: double.infinity,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
 
   Widget optionsEditor(Record q) {
     final options = ((q['options'] as List?) ?? const []).cast<Record>();
@@ -504,6 +742,19 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
             labelText: t('Description or instructions', 'الوصف أو التعليمات'),
           ),
           onChanged: (v) => setField(q, 'description', v),
+        ),
+        TextFormField(
+          initialValue: s(q['image_url']),
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(
+            labelText: t('Image URL (HTTPS)', 'رابط الصورة (HTTPS)'),
+            helperText: t(
+              'Optional image shown with this question.',
+              'صورة اختيارية تظهر مع هذا السؤال.',
+            ),
+          ),
+          onChanged: (v) =>
+              setField(q, 'image_url', v.trim().isEmpty ? null : v.trim()),
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
@@ -878,7 +1129,14 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
 
   Widget preview() {
     final language = previewAr ? 'ar' : 'en';
+    final page = sections.isEmpty
+        ? 0
+        : previewSection.clamp(0, sections.length - 1);
     final visibleQuestions = questions.where((q) {
+      if (sections.isNotEmpty &&
+          q['section_id'] != sections[page]['id'] &&
+          !(page == 0 && q['section_id'] == null))
+        return false;
       final rules = [
         ...(q['condition'] is Map ? [q['condition']] : const []),
         ...((q['conditions'] as List?) ?? const []),
@@ -894,6 +1152,25 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
           ? matches.any((value) => value)
           : matches.every((value) => value);
     }).toList();
+    int? previewNext() {
+      if (sections.isEmpty) return null;
+      for (final route
+          in (sections[page]['transitions'] as List?) ?? const []) {
+        final value = _previewAnswers[s(route['question_id'])];
+        final matches = value is List
+            ? value.contains(route['equals'])
+            : value == route['equals'];
+        if (matches) {
+          final target = sections.indexWhere(
+            (item) => item['id'] == route['target_section_id'],
+          );
+          if (target > page) return target;
+        }
+      }
+      return page + 1 < sections.length ? page + 1 : null;
+    }
+
+    final nextPage = previewNext();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -925,10 +1202,32 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
               s(draft[previewAr ? 'title_ar' : 'title_en']),
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            imagePreview(s(draft['image_url'])),
             if (s(
               draft[previewAr ? 'description_ar' : 'description_en'],
             ).isNotEmpty)
               Text(s(draft[previewAr ? 'description_ar' : 'description_en'])),
+            imagePreview(s(draft['image_url'])),
+            if (sections.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: (page + 1) / sections.length),
+              const SizedBox(height: 8),
+              Text(
+                s(sections[page][previewAr ? 'title_ar' : 'title_en']),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (s(
+                sections[page][previewAr ? 'description_ar' : 'description_en'],
+              ).isNotEmpty)
+                Text(
+                  s(
+                    sections[page][previewAr
+                        ? 'description_ar'
+                        : 'description_en'],
+                  ),
+                ),
+              imagePreview(s(sections[page]['image_url']), height: 100),
+            ],
             const SizedBox(height: 12),
             Expanded(
               child: ListView(
@@ -936,24 +1235,48 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                   for (final q in visibleQuestions)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 13),
-                      child: _previewField(q, language),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          imagePreview(s(q['image_url']), height: 110),
+                          _previewField(q, language),
+                        ],
+                      ),
                     ),
                 ],
               ),
             ),
-            OutlinedButton(
-              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    t(
-                      'Preview only. Publish to accept applications.',
-                      'هذه معاينة فقط. انشر النموذج لاستقبال الطلبات.',
+            if (sections.isNotEmpty && previewHistory.isNotEmpty)
+              OutlinedButton.icon(
+                onPressed: () => setState(
+                  () => previewSection = previewHistory.removeLast(),
+                ),
+                icon: const Icon(Icons.arrow_back),
+                label: Text(t('Previous page', 'الصفحة السابقة')),
+              ),
+            if (nextPage != null)
+              FilledButton.icon(
+                onPressed: () => setState(() {
+                  previewHistory.add(page);
+                  previewSection = nextPage;
+                }),
+                icon: const Icon(Icons.arrow_forward),
+                label: Text(t('Continue preview', 'متابعة المعاينة')),
+              )
+            else
+              OutlinedButton(
+                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      t(
+                        'Preview only. Publish to accept applications.',
+                        'هذه معاينة فقط. انشر النموذج لاستقبال الطلبات.',
+                      ),
                     ),
                   ),
                 ),
+                child: Text(t('Submit preview', 'إرسال تجريبي')),
               ),
-              child: Text(t('Submit preview', 'إرسال تجريبي')),
-            ),
           ],
         ),
       ),
@@ -1227,6 +1550,22 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                       titleAr,
                                       onChanged: (v) => draft['title_ar'] = v,
                                     ),
+                                  TextFormField(
+                                    initialValue: s(draft['image_url']),
+                                    keyboardType: TextInputType.url,
+                                    decoration: InputDecoration(
+                                      labelText: t(
+                                        'Header image URL (HTTPS)',
+                                        'رابط صورة رأس النموذج (HTTPS)',
+                                      ),
+                                    ),
+                                    onChanged: (v) {
+                                      draft['image_url'] = v.trim().isEmpty
+                                          ? null
+                                          : v.trim();
+                                      changed();
+                                    },
+                                  ),
                                   if (draft['language'] != 'ar')
                                     field(
                                       t('Introduction', 'مقدمة'),
@@ -1355,10 +1694,36 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                       sections[i][ar ? 'title_ar' : 'title_en'],
                                     ),
                                   ),
-                                  trailing: IconButton(
-                                    tooltip: t('Remove section', 'حذف القسم'),
-                                    onPressed: () => removeSection(i),
-                                    icon: const Icon(Icons.delete_outline),
+                                  trailing: Wrap(
+                                    spacing: 2,
+                                    children: [
+                                      IconButton(
+                                        tooltip: t('Move up', 'تحريك لأعلى'),
+                                        onPressed: i == 0
+                                            ? null
+                                            : () => moveSection(i, -1),
+                                        icon: const Icon(
+                                          Icons.keyboard_arrow_up,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: t('Move down', 'تحريك لأسفل'),
+                                        onPressed: i == sections.length - 1
+                                            ? null
+                                            : () => moveSection(i, 1),
+                                        icon: const Icon(
+                                          Icons.keyboard_arrow_down,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: t(
+                                          'Remove section',
+                                          'حذف القسم',
+                                        ),
+                                        onPressed: () => removeSection(i),
+                                        icon: const Icon(Icons.delete_outline),
+                                      ),
+                                    ],
                                   ),
                                   children: [
                                     if (draft['language'] != 'ar')
@@ -1409,6 +1774,39 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                           changed();
                                         },
                                       ),
+                                    if (draft['language'] != 'en')
+                                      TextFormField(
+                                        initialValue: s(
+                                          sections[i]['description_ar'],
+                                        ),
+                                        maxLines: 2,
+                                        decoration: InputDecoration(
+                                          labelText: t(
+                                            'Instructions in Arabic',
+                                            'التعليمات بالعربية',
+                                          ),
+                                        ),
+                                        onChanged: (v) {
+                                          sections[i]['description_ar'] = v;
+                                          changed();
+                                        },
+                                      ),
+                                    TextFormField(
+                                      initialValue: s(sections[i]['image_url']),
+                                      keyboardType: TextInputType.url,
+                                      decoration: InputDecoration(
+                                        labelText: t(
+                                          'Section image URL (HTTPS)',
+                                          'رابط صورة القسم (HTTPS)',
+                                        ),
+                                      ),
+                                      onChanged: (v) {
+                                        sections[i]['image_url'] =
+                                            v.trim().isEmpty ? null : v.trim();
+                                        changed();
+                                      },
+                                    ),
+                                    transitionEditor(i),
                                   ],
                                 ),
                               ),

@@ -116,4 +116,107 @@ void main() {
       expect(find.text('HR-SYNTHETIC-01'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'conditional section routing skips pages and keeps the route answer',
+    (tester) async {
+      final form = {
+        'id': 'form-routed',
+        'title_en': 'Routed application',
+        'title_ar': 'طلب بمسارات',
+        'sections': [
+          {
+            'id': 'start',
+            'title_en': 'Start',
+            'title_ar': 'البداية',
+            'transitions': [
+              {
+                'question_id': 'route-q',
+                'equals': 'direct',
+                'target_section_id': 'finish',
+              },
+            ],
+          },
+          {'id': 'middle', 'title_en': 'Middle', 'title_ar': 'الوسط'},
+          {'id': 'finish', 'title_en': 'Finish', 'title_ar': 'النهاية'},
+        ],
+        'questions': [
+          {
+            'id': 'route-q',
+            'section_id': 'start',
+            'type': 'choice',
+            'label_en': 'Choose path',
+            'label_ar': 'اختر المسار',
+            'required': true,
+            'options': [
+              {'id': 'direct', 'en': 'Skip ahead', 'ar': 'تجاوز'},
+              {'id': 'normal', 'en': 'Continue', 'ar': 'متابعة'},
+            ],
+          },
+          {
+            'id': 'middle-q',
+            'section_id': 'middle',
+            'type': 'text',
+            'label_en': 'Middle answer',
+            'label_ar': 'إجابة الوسط',
+            'required': true,
+          },
+          {
+            'id': 'finish-q',
+            'section_id': 'finish',
+            'type': 'text',
+            'label_en': 'Final answer',
+            'label_ar': 'الإجابة الأخيرة',
+            'required': true,
+          },
+        ],
+      };
+      final bodies = <Map<String, dynamic>>[];
+      final api = FormsApi(
+        enabled: true,
+        client: MockClient((request) async {
+          if (request.method == 'GET')
+            return jsonResponse({
+              'status': 'PASS',
+              'version_id': 'v1',
+              'form': form,
+            }, 200);
+          bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return jsonResponse({
+            'status': 'PASS',
+            'reference': 'HR-ROUTE-01',
+          }, 201);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PublicFormPage(formId: 'form-routed', api: api),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('اختر المسار'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('تجاوز').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('متابعة'));
+      await tester.pumpAndSettle();
+      expect(find.text('النهاية'), findsOneWidget);
+      expect(find.text('إجابة الوسط'), findsNothing);
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'Synthetic answer',
+      );
+      await tester.tap(find.text('إرسال الطلب'));
+      await tester.pumpAndSettle();
+      expect(
+        bodies,
+        isNotEmpty,
+        reason: 'Public submit did not reach the mocked API',
+      );
+      expect(find.text('HR-ROUTE-01'), findsOneWidget);
+      expect(bodies.single['answers']['route-q'], 'direct');
+      expect(bodies.single['answers']['finish-q'], 'Synthetic answer');
+      expect(bodies.single['answers'].containsKey('middle-q'), isFalse);
+    },
+  );
 }

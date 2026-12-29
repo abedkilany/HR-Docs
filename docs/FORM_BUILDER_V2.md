@@ -7,30 +7,27 @@ V2 work is on `feature/form-builder-v2`, based on the saved production integrati
 ## Implemented
 
 - Full-screen builder route with debounced draft saving, save state, save-before-exit, question reorder/duplicate/remove, and undo/redo.
-- Arabic, English, or bilingual form configuration; editable form introduction and privacy text; sections with bilingual titles and descriptions; deadline setting; desktop preview and a narrow-screen preview toggle.
+- Arabic, English, or bilingual form configuration; editable form introduction and privacy text; optional HTTPS header, section, and question images; sections with bilingual titles and descriptions; deadline setting; desktop and narrow-screen preview.
 - Question types for short/long text, number, phone, email, date, time, single and multiple choice, dropdown, yes/no, rating, one attachment, and multiple attachments. Questions have stable IDs, optional stable applicant field mappings, required state, descriptions, option editors, and multiple `all`/`any` conditions.
 - Prebuilt applicant field library, form templates, archive/restore, form status and response counts, version history, publish/stop/republish, sharing links, WhatsApp/email actions, and QR PNG export.
-- Public multi-section form flow, client-side validation, privacy acknowledgement, attachment validation, request-key retry, retained answers after failed submission, and reference confirmation.
-- Worker-side schema validation, conditional graph validation and ordering, multi-attachment checks, expiry enforcement, publication version snapshots, archive/restore APIs, and safe copying with new form/question/option/section IDs.
+- Public multi-section form flow with conditional forward routing, client-side validation limited to visited sections, privacy acknowledgement, attachment validation, indeterminate upload/save progress, request-key retry, retained answers after failed submission, and reference confirmation.
+- Inbox search, form/status filters, date sorting, and applicant name/department/date/reference display. Form list includes response counts and existing lifecycle state/version actions.
+- Worker-side HTTPS image URL validation, section-route validation, conditional graph validation and ordering, multi-attachment checks, expiry enforcement, publication version snapshots, archive/restore APIs, and safe copying with new form/question/option/section/route IDs.
 
 ## Verification completed
 
-- `forms_backend`: 33 Node tests passed, including new checks for multiple conditions, V2 question types, archive/restore preservation, and expired publications.
-- Flutter focused tests: `forms_api_test.dart`, `forms_mapping_test.dart`, and `public_form_ui_test.dart` passed (5 tests).
-- `flutter analyze --no-pub --fatal-infos --fatal-warnings` passed for the generated V0.4.3 project.
-- The HR-TEST Forms Worker health endpoint returned `PASS`. No form or submission was created during these checks.
-- Web build completed with `HR_APP_WORKER_HOST=ali-baba-recruitment-hr-test.alibabasupermarket13.workers.dev` and deployed to the separate `ali-baba-recruitment-hr-test` Worker (version `92e2ed80-2dbf-4c61-816a-bf134c4939e6`); production was not deployed.
-- The hosted Web OAuth regression test passed with the HR-TEST host compiled in. The visible Connect button is enabled and opens the HR-TEST auth check.
-- The isolated Windows Debug process is running with Hot Reload against HR-TEST. Its accessibility tree includes the Recruitment Forms navigation entry and reports Google synchronized; its test profile already contains one pre-existing synthetic applicant.
+- Forms Worker unit/regression suite: 36/36 Node tests passed, including HTTPS image checks, routed-section validation and copy ID remapping.
+- Flutter focused tests: `forms_api_test.dart`, `forms_mapping_test.dart`, `public_form_ui_test.dart`, and `web_preview_test.dart` passed; the new routed-section test verifies that skipped required pages do not block submission. Two platform-specific Web preview cases are skipped by the test suite.
+- `flutter analyze --no-pub` passed for the current V0.4.3 sources after resolving the local package configuration offline from the existing lockfile.
+- The existing production-configured Windows Debug app rebuilt and opened from the local runtime directory. Flutter Hot Reload completed successfully (`Reloaded 0 libraries in 595ms`); no admin page was opened and no application record was submitted or edited.
+- No real Google records, forms, submissions, Drive files, OAuth grants, Workers, or databases were changed for these V2 code changes. No Production or HR-TEST deployment was performed in this continuation.
 
-## Remaining acceptance work
+## Acceptance boundary and remaining work
 
-- The Web browser test hung at test startup and was stopped; the later Web build used the build script's explicit deferred-browser-tests option. The Web app and enabled Connect button loaded, but Google returned `redirect_uri_mismatch` when the HR-TEST auth check redirected to Google.
-- Worker callback construction is `https://ali-baba-recruitment-hr-test.alibabasupermarket13.workers.dev/auth/callback`, matching HR-TEST `HR_APP_ORIGIN`. The Google OAuth client currently used by HR-TEST does not accept that callback (or is not a Web application client). No OAuth client settings or Worker secrets were changed.
-- Windows Debug is running, but the native capture did not yield a matching screenshot; its accessibility tree does show the Forms navigation item. Do not treat this as visual acceptance.
-- The current editor does not yet support embedded form images, section-jump rules, or section reordering. The inbox has not yet gained dedicated search/filter/sort controls, and attachment upload progress is not surfaced. These are explicit items from the V2 request and remain incomplete.
+- Earlier HR-TEST browser sign-in attempts showed Google's `redirect_uri_mismatch`; the owner later reported adding the URI. This continuation did not retry OAuth because the current instruction designates the existing real app as primary and prohibits further test-environment work.
+- Production Windows Debug and the official Web site have not been re-deployed from this branch. Updating the official Web build remains gated on owner acceptance, as requested.
 - No live submission, Drive upload, or Google Sheets write was run for this V2 change. Synthetic tests do not establish live integration.
 
 ## Preview boundary
 
-Use the separately configured `ali-baba-recruitment-hr-test` Worker and HR-TEST databases only for a later preview. Do not deploy this branch with `wrangler.production.jsonc`, publish it to the official URL, or point it at the production Sheets/Drive IDs before owner acceptance.
+Use the existing application configuration and sources; do not create a new Worker, database, or test environment. Do not publish this branch to the official Web URL or write production form data before owner acceptance. V0.5.0 and historical Sheets/Drive records remain outside the scope of this branch.

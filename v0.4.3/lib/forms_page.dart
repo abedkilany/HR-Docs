@@ -35,9 +35,54 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
   bool busy = false;
   bool loaded = false;
   String search = '', formFilter = 'all';
+  String inboxSearch = '',
+      inboxFormId = 'all',
+      inboxStatus = 'all',
+      inboxSort = 'newest';
   String error = '';
   bool get ar => widget.ar;
   String t(String en, String ar) => this.ar ? ar : en;
+  String inboxField(Record item, String key) {
+    final form = item['form'] is Map
+        ? Map<String, dynamic>.from(item['form'] as Map)
+        : <String, dynamic>{};
+    final answers = item['answers'] is Map
+        ? Map<String, dynamic>.from(item['answers'] as Map)
+        : <String, dynamic>{};
+    return formFieldAnswer(form, answers, key, arabic: ar);
+  }
+
+  String inboxTitle(Record item) {
+    final form = item['form'] is Map ? item['form'] as Map : const {};
+    final title = s(form[ar ? 'title_ar' : 'title_en']);
+    return title.isNotEmpty ? title : s(item['form_id']);
+  }
+
+  List<Record> get filteredInbox {
+    final query = inboxSearch.trim().toLowerCase();
+    final result = inbox.where((item) {
+      if (inboxFormId != 'all' && item['form_id'] != inboxFormId) return false;
+      final converted = s(item['converted_application_id']).isNotEmpty;
+      if (inboxStatus == 'pending' && converted) return false;
+      if (inboxStatus == 'added' && !converted) return false;
+      if (query.isEmpty) return true;
+      final form = item['form'] is Map ? item['form'] as Map : const {};
+      final name = inboxField(item, 'full_name');
+      final department = inboxField(item, 'department');
+      return '${s(item['reference'])} ${s(item['form_id'])} $name $department ${s(form['title_en'])} ${s(form['title_ar'])}'
+          .toLowerCase()
+          .contains(query);
+    }).toList();
+    result.sort((a, b) {
+      final aDate = DateTime.tryParse(s(a['submitted_at'])) ?? DateTime(1970);
+      final bDate = DateTime.tryParse(s(b['submitted_at'])) ?? DateTime(1970);
+      return inboxSort == 'oldest'
+          ? aDate.compareTo(bDate)
+          : bDate.compareTo(aDate);
+    });
+    return result;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -697,49 +742,164 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
           style: Theme.of(context).textTheme.titleLarge,
         ),
         Card(
-          child: inbox.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Text(t('No new submissions.', 'لا توجد طلبات جديدة.')),
-                )
-              : Column(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
-                    for (final item in inbox.take(50))
-                      ListTile(
-                        leading: const Icon(Icons.assignment_ind_outlined),
-                        title: text(s(item['reference'])),
-                        subtitle: text(
-                          '${item['submitted_at']} · ${item['form_id']}',
+                    SizedBox(
+                      width: 260,
+                      child: TextField(
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search),
+                          labelText: t('Search submissions', 'ابحث في الطلبات'),
                         ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (s(item['converted_application_id']).isNotEmpty)
-                              const Icon(
-                                Icons.check_circle_outline,
-                                color: Colors.green,
-                              )
-                            else
-                              converting.contains(s(item['id']))
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.hourglass_top),
-                            IconButton(
-                              tooltip: t('View application', 'عرض الطلب'),
-                              onPressed: () => viewSubmission(item),
-                              icon: const Icon(Icons.chevron_right),
-                            ),
-                          ],
-                        ),
-                        onTap: () => viewSubmission(item),
+                        onChanged: (value) =>
+                            setState(() => inboxSearch = value),
                       ),
+                    ),
+                    SizedBox(
+                      width: 230,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: inboxFormId,
+                        decoration: InputDecoration(
+                          labelText: t('Form', 'النموذج'),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'all',
+                            child: Text(t('All forms', 'كل النماذج')),
+                          ),
+                          for (final form in forms)
+                            DropdownMenuItem(
+                              value: s(form['form_id']),
+                              child: Text(
+                                s(
+                                      (form['form'] as Map?)?[ar
+                                          ? 'title_ar'
+                                          : 'title_en'],
+                                    ).isEmpty
+                                    ? t('Untitled form', 'نموذج بلا عنوان')
+                                    : s(
+                                        (form['form'] as Map?)?[ar
+                                            ? 'title_ar'
+                                            : 'title_en'],
+                                      ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => inboxFormId = value ?? 'all'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 190,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: inboxStatus,
+                        decoration: InputDecoration(
+                          labelText: t('Insertion status', 'حالة الإدراج'),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'all',
+                            child: Text(t('All', 'الكل')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'pending',
+                            child: Text(t('Pending', 'بانتظار الإدراج')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'added',
+                            child: Text(t('Added to HR', 'أُدرج في HR')),
+                          ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => inboxStatus = value ?? 'all'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: inboxSort,
+                        decoration: InputDecoration(
+                          labelText: t('Sort by date', 'الترتيب بالتاريخ'),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'newest',
+                            child: Text(t('Newest first', 'الأحدث أولاً')),
+                          ),
+                          DropdownMenuItem(
+                            value: 'oldest',
+                            child: Text(t('Oldest first', 'الأقدم أولاً')),
+                          ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => inboxSort = value ?? 'newest'),
+                      ),
+                    ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                if (filteredInbox.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(22),
+                    child: Text(
+                      inbox.isEmpty
+                          ? t('No new submissions.', 'لا توجد طلبات جديدة.')
+                          : t(
+                              'No submissions match these filters.',
+                              'لا توجد طلبات تطابق عوامل التصفية.',
+                            ),
+                    ),
+                  )
+                else
+                  for (final item in filteredInbox)
+                    ListTile(
+                      leading: const Icon(Icons.assignment_ind_outlined),
+                      title: text(
+                        inboxField(item, 'full_name').trim().isEmpty
+                            ? s(item['reference'])
+                            : inboxField(item, 'full_name'),
+                      ),
+                      subtitle: text(
+                        '${inboxField(item, 'department')} · ${item['submitted_at']} · ${item['reference']} · ${inboxTitle(item)}',
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (s(item['converted_application_id']).isNotEmpty)
+                            const Icon(
+                              Icons.check_circle_outline,
+                              color: Colors.green,
+                            )
+                          else
+                            converting.contains(s(item['id']))
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.hourglass_top),
+                          IconButton(
+                            tooltip: t('View application', 'عرض الطلب'),
+                            onPressed: () => viewSubmission(item),
+                            icon: const Icon(Icons.chevron_right),
+                          ),
+                        ],
+                      ),
+                      onTap: () => viewSubmission(item),
+                    ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -1558,6 +1718,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
       choosingFile = false,
       privacyAccepted = false;
   int currentSection = 0;
+  final List<int> sectionHistory = [];
   final fieldErrors = <String, String>{};
   String error = '', reference = '', requestKey = uuid();
   String? pendingLanguage;
@@ -1578,8 +1739,26 @@ class _PublicFormPageState extends State<PublicFormPage> {
         .toList();
   }
 
-  bool get lastSection =>
-      sections.isEmpty || currentSection >= sections.length - 1;
+  int? nextSectionIndex([int? index]) {
+    if (sections.isEmpty) return null;
+    final from = index ?? currentSection;
+    final routes = (sections[from]['transitions'] as List?) ?? const [];
+    for (final route in routes) {
+      final answer = answers[s(route['question_id'])];
+      final matches = answer is List
+          ? answer.contains(route['equals'])
+          : answer == route['equals'];
+      if (matches) {
+        final target = sections.indexWhere(
+          (item) => item['id'] == route['target_section_id'],
+        );
+        if (target > from) return target;
+      }
+    }
+    return from + 1 < sections.length ? from + 1 : null;
+  }
+
+  bool get lastSection => sections.isEmpty || nextSectionIndex() == null;
   String t(String e, String a) => ar ? a : e;
   @override
   void initState() {
@@ -1640,6 +1819,16 @@ class _PublicFormPageState extends State<PublicFormPage> {
     return q['condition_operator'] == 'any'
         ? matches.any((value) => value)
         : matches.every((value) => value);
+  }
+
+  bool visitedSectionQuestion(Record q) {
+    if (sections.isEmpty) return true;
+    final visited = {...sectionHistory, currentSection};
+    final questionSection = q['section_id'];
+    final index = questionSection == null
+        ? 0
+        : sections.indexWhere((section) => section['id'] == questionSection);
+    return index >= 0 && visited.contains(index);
   }
 
   Future<void> chooseFile(Record q) async {
@@ -1722,24 +1911,28 @@ class _PublicFormPageState extends State<PublicFormPage> {
 
   void nextSection() {
     if (!validateRequired(sectionQuestions())) return;
-    if (currentSection < sections.length - 1)
+    final next = nextSectionIndex();
+    if (next != null)
       setState(() {
-        currentSection++;
+        sectionHistory.add(currentSection);
+        currentSection = next;
         error = '';
       });
   }
 
   void previousSection() {
-    if (currentSection > 0)
+    if (sectionHistory.isNotEmpty)
       setState(() {
-        currentSection--;
+        currentSection = sectionHistory.removeLast();
         error = '';
       });
   }
 
   Future<void> submit() async {
     final invalid = <String, String>{};
-    for (final q in questions.where(visible)) {
+    for (final q in questions.where(
+      (q) => visitedSectionQuestion(q) && visible(q),
+    )) {
       final key = s(q['id']), value = answers[key], type = s(q['type']);
       if (value == null || value == '' || (value is List && value.isEmpty)) {
         if (q['required'] == true)
@@ -1821,6 +2014,24 @@ class _PublicFormPageState extends State<PublicFormPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Widget formImage(String value, {double height = 150}) {
+    final url = value.trim();
+    if (url.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.network(
+          url,
+          height: height,
+          width: double.infinity,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      ),
+    );
   }
 
   Widget field(Record q) {
@@ -2092,6 +2303,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                     context,
                                   ).textTheme.headlineSmall,
                                 ),
+                                formImage(s(form['image_url'])),
                                 if (s(
                                   form[ar
                                       ? 'description_ar'
@@ -2120,6 +2332,10 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                   ),
                                 ],
                                 if (sections.isNotEmpty) ...[
+                                  formImage(
+                                    s(sections[currentSection]['image_url']),
+                                    height: 120,
+                                  ),
                                   Text(
                                     s(
                                       sections[currentSection][ar
@@ -2147,7 +2363,17 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                 for (final q in sectionQuestions())
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 16),
-                                    child: field(q),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        formImage(
+                                          s(q['image_url']),
+                                          height: 105,
+                                        ),
+                                        field(q),
+                                      ],
+                                    ),
                                   ),
                                 if (s(
                                   form[ar ? 'privacy_ar' : 'privacy_en'],
@@ -2206,9 +2432,21 @@ class _PublicFormPageState extends State<PublicFormPage> {
                                       style: const TextStyle(color: Colors.red),
                                     ),
                                   ),
+                                if (busy) ...[
+                                  const SizedBox(height: 8),
+                                  const LinearProgressIndicator(),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    t(
+                                      'Uploading attachments and saving application…',
+                                      'جارٍ رفع المرفقات وحفظ الطلب…',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
                                 Row(
                                   children: [
-                                    if (currentSection > 0)
+                                    if (sectionHistory.isNotEmpty)
                                       OutlinedButton.icon(
                                         onPressed: busy
                                             ? null
