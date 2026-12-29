@@ -1,4 +1,5 @@
 import { HttpError, validateForm, validateAnswers } from './domain.mjs';
+import { createHash } from 'node:crypto';
 
 export class GoogleWorkspaceStore {
   constructor({ clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId, fetchImpl = fetch, now = () => Date.now() }) {
@@ -96,7 +97,7 @@ export class GoogleWorkspaceStore {
     const active = new Map(), latest = new Map(), counts = new Map();
     for (const row of versions.slice(1)) if (row[0] && row[1]) { const publication = JSON.parse(row[3]); const prior = latest.get(row[0]); if (!prior || String(publication.published_at ?? '') > String(prior.published_at ?? '')) latest.set(row[0], publication); if (row[2] === 'true') active.set(row[0], publication); }
     for (const row of submissions.slice(1)) if (row[2]) counts.set(row[2], (counts.get(row[2]) ?? 0) + 1);
-    return drafts.slice(1).filter(r => r[0]).map(r => { const form = JSON.parse(r[1]), publication = active.get(r[0]), last = latest.get(r[0]); return { form_id: r[0], form, active: !!publication, version_id: publication?.version_id ?? null, submission_count: counts.get(r[0]) ?? 0, latest_published_at: last?.published_at ?? null, has_unpublished_changes: !!last && JSON.stringify(form) !== JSON.stringify(last.form), archived: form.archived === true }; });
+    return drafts.slice(1).filter(r => r[0]).map(r => { const form = JSON.parse(r[1]), publication = active.get(r[0]), last = latest.get(r[0]); return { form_id: r[0], form, active: !!publication, version_id: publication?.version_id ?? null, submission_count: counts.get(r[0]) ?? 0, latest_published_at: last?.published_at ?? null, has_unpublished_changes: !!last && JSON.stringify(form) !== JSON.stringify(last.form), archived: form.archived === true, deleted: form.deleted === true }; });
   }
   async listVersions(formId) {
     const rows = await this.rows('Versions');
@@ -112,6 +113,31 @@ export class GoogleWorkspaceStore {
     const verify=await this.rows('Versions'),created=verify[nextLine-1],nowActive=verify.slice(1).filter(row=>row[0]===pub.form_id&&row[2]==='true');
     if(!created||created[0]!==pub.form_id||created[1]!==pub.version_id||created[2]!==String(pub.active)||JSON.stringify(nowActive.map(row=>row[1]))!==JSON.stringify(pub.active?[pub.version_id]:[]))throw new HttpError(503,'PUBLICATION_WRITE_UNCONFIRMED');
   }); }
+  async setPublicationActive(formId, active, actor = '') {
+    return this.serialise(async () => {
+      const rows = await this.rows('Versions');
+      const candidates = rows.map((row, index) => ({ row, index })).filter(item => item.index > 0 && item.row[0] === formId && item.row[1]);
+      const activeRows = candidates.filter(item => item.row[2] === 'true');
+      if (activeRows.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS');
+      let selected = active ? candidates.sort((a, b) => {
+        const x = JSON.parse(a.row[3]).published_at ?? '', y = JSON.parse(b.row[3]).published_at ?? '';
+        return String(y).localeCompare(String(x));
+      })[0] : activeRows[0];
+      if (!selected) return null;
+      let publication;
+      try { publication = JSON.parse(selected.row[3]); } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); }
+      if (publication.form_id !== formId || publication.version_id !== selected.row[1]) throw new HttpError(503, 'PUBLICATION_RECORD_INVALID');
+      if (selected.row[2] === String(active)) return publication;
+      publication.active = active;
+      const rowNumber = selected.index + 1;
+      await this.replace('Versions', rowNumber, [formId, selected.row[1], String(active), JSON.stringify(publication)]);
+      const verified = await this.rows('Versions'), saved = verified[rowNumber - 1];
+      if (!saved || saved[0] !== formId || saved[1] !== selected.row[1] || saved[2] !== String(active) || saved[3] !== JSON.stringify(publication)) throw new HttpError(503, 'PUBLICATION_STATE_UNCONFIRMED');
+      const nowActive = verified.slice(1).filter(row => row[0] === formId && row[2] === 'true');
+      if (nowActive.length !== (active ? 1 : 0) || (active && nowActive[0][1] !== selected.row[1])) throw new HttpError(503, 'PUBLICATION_STATE_UNCONFIRMED');
+      return publication;
+    });
+  }
   async findRequest(key) { const rows = await this.rows('Requests'), matches=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===key); if (matches.length>1) throw new HttpError(503, 'DUPLICATE_REQUEST_ROWS'); if (!matches.length) return null; try { return { ...JSON.parse(matches[0].r[1]), _row: matches[0].i + 1 }; } catch { throw new HttpError(503, 'REQUEST_RECORD_INVALID'); } }
   async reserveRequest(key, value) { await this.serialise(async () => { const existing = await this.findRequest(key); if (existing) return; await this.append('Requests', [key, JSON.stringify(value)]); }); const stored = await this.findRequest(key); if (!stored) throw new HttpError(503, 'REQUEST_RESERVATION_UNCONFIRMED'); return stored; }
   async updatePendingRequest(key, value) { const row = await this.findRequest(key); if (!row || row.state !== 'pending' || row.fingerprint !== value.fingerprint || row.submission_id !== value.submission_id) throw new HttpError(503, 'REQUEST_RECORD_INVALID'); const { _row, ...clean } = value; await this.replace('Requests', row._row, [key, JSON.stringify(clean)]); const saved = await this.findRequest(key); if (!saved || saved.state !== 'pending' || saved.submitted_at !== clean.submitted_at) throw new HttpError(503, 'REQUEST_UPDATE_UNCONFIRMED'); }
@@ -140,6 +166,65 @@ export class GoogleWorkspaceStore {
     const created = await this.call('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,parents,appProperties', { method: 'POST', contentType: `multipart/related; boundary=${boundary}`, body: Buffer.concat([prefix, file.bytes, suffix]) });
     if (!created?.id || !created.parents?.includes(folder.id) || created.appProperties?.contentKey !== `${index}-${sha256}` || created.mimeType !== file.mime) throw new HttpError(503, 'DRIVE_ATTACHMENT_UPLOAD_UNCONFIRMED');
     return created;
+  }
+  async findFormAssetFolder(create = false) {
+    const applicants = await this.call(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(this.rootFolderId)}?fields=id,name,parents,trashed`);
+    if (!applicants?.id || applicants.trashed || String(applicants.name).toLowerCase() !== 'applicants' || !Array.isArray(applicants.parents) || applicants.parents.length !== 1) throw new HttpError(503, 'FORM_ASSET_PARENT_INVALID');
+    const companyId = applicants.parents[0];
+    const company = await this.call(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(companyId)}?fields=id,name,mimeType,parents,trashed`);
+    if (!company?.id || company.trashed || String(company.name).toLowerCase() !== 'ali baba hr' || company.mimeType !== 'application/vnd.google-apps.folder') throw new HttpError(503, 'FORM_ASSET_PARENT_INVALID');
+    const escaped = value => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+    const query = encodeURIComponent(`'${escaped(companyId)}' in parents and name='HR Form Assets' and mimeType='application/vnd.google-apps.folder' and appProperties has { key='hrFormAssets' and value='v1' } and trashed=false`);
+    const result = await this.call(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType,parents,appProperties,trashed)&pageSize=2`);
+    const matches = result?.files ?? [];
+    if (matches.length > 1) throw new HttpError(503, 'DUPLICATE_FORM_ASSET_FOLDERS');
+    if (matches.length === 1) {
+      const folder = matches[0];
+      if (folder.mimeType !== 'application/vnd.google-apps.folder' || folder.trashed || !folder.parents?.includes(companyId) || folder.appProperties?.hrFormAssets !== 'v1') throw new HttpError(503, 'FORM_ASSET_FOLDER_INTEGRITY');
+      return folder;
+    }
+    if (!create) return null;
+    const folder = await this.call('https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,parents,appProperties', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'HR Form Assets', mimeType: 'application/vnd.google-apps.folder', parents: [companyId], appProperties: { hrFormAssets: 'v1' } }),
+    });
+    if (!folder?.id || folder.mimeType !== 'application/vnd.google-apps.folder' || !folder.parents?.includes(companyId)) throw new HttpError(503, 'FORM_ASSET_FOLDER_CREATE_UNCONFIRMED');
+    return folder;
+  }
+  async uploadFormAsset(file) {
+    const sha256 = createHash('sha256').update(file.bytes).digest('hex'), assetKey = `${file.id}-${sha256}`;
+    return this.serialise(async () => {
+      const folder = await this.findFormAssetFolder(true);
+      const escaped = value => String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+      const query = encodeURIComponent(`'${escaped(folder.id)}' in parents and appProperties has { key='hrFormAssetKey' and value='${escaped(assetKey)}' } and trashed=false`);
+      const existing = await this.call(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType,size,parents,appProperties,trashed)&pageSize=2`);
+      if ((existing?.files ?? []).length > 1) throw new HttpError(503, 'DUPLICATE_FORM_ASSET');
+      const prior = existing?.files?.[0];
+      if (prior) {
+        if (!prior.parents?.includes(folder.id) || prior.appProperties?.hrFormAssetKey !== assetKey || prior.mimeType !== file.mime || prior.trashed) throw new HttpError(503, 'FORM_ASSET_INTEGRITY');
+        return { id: prior.id, name: prior.name, mime: prior.mimeType };
+      }
+      const boundary = `hrformasset-${crypto.randomUUID()}`;
+      const metadata = JSON.stringify({ name: file.name, mimeType: file.mime, parents: [folder.id], appProperties: { hrFormAssetKey: assetKey } });
+      const prefix = Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${file.mime}\r\n\r\n`), suffix = Buffer.from(`\r\n--${boundary}--`);
+      const created = await this.call('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,parents,appProperties', { method: 'POST', contentType: `multipart/related; boundary=${boundary}`, body: Buffer.concat([prefix, file.bytes, suffix]) });
+      if (!created?.id || !created.parents?.includes(folder.id) || created.appProperties?.hrFormAssetKey !== assetKey || created.mimeType !== file.mime) throw new HttpError(503, 'FORM_ASSET_UPLOAD_UNCONFIRMED');
+      return { id: created.id, name: created.name, mime: created.mimeType };
+    });
+  }
+  async readFormAsset(assetId) {
+    const folder = await this.findFormAssetFolder(false);
+    if (!folder) throw new HttpError(404, 'ASSET_NOT_FOUND');
+    const metadata = await this.call(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(assetId)}?fields=id,name,mimeType,size,parents,appProperties,trashed`);
+    if (!metadata?.id || metadata.trashed || !metadata.parents?.includes(folder.id) || !metadata.appProperties?.hrFormAssetKey || !['image/png','image/jpeg','image/webp'].includes(metadata.mimeType) || Number(metadata.size) > 5 * 1024 * 1024) throw new HttpError(404, 'ASSET_NOT_FOUND');
+    let response;
+    try {
+      response = await this.fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(assetId)}?alt=media`, { headers: { authorization: `Bearer ${await this.accessToken()}` }, signal: AbortSignal.timeout(30_000), redirect: 'manual' });
+    } catch { throw new HttpError(503, 'FORM_ASSET_READ_FAILED'); }
+    if (!response.ok || [301,302,303,307,308].includes(response.status)) throw new HttpError(503, 'FORM_ASSET_READ_FAILED');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new HttpError(503, 'FORM_ASSET_SIZE_INVALID');
+    return { bytes, mime: metadata.mimeType };
   }
   async saveSubmission(submission) { const rows = await this.rows('Submissions'), matches = rows.slice(1).filter(r => r[0] === submission.id); if (matches.length > 1) throw new HttpError(503, 'DUPLICATE_SUBMISSION_ROWS'); if (matches.length === 1) { let existing; try { existing = JSON.parse(matches[0][4]); } catch { throw new HttpError(503, 'SUBMISSION_RECORD_INVALID'); } if (JSON.stringify(existing) !== JSON.stringify(submission)) throw new HttpError(503, 'SUBMISSION_REPLAY_MISMATCH'); return; } await this.append('Submissions', [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); const verify = await this.rows('Submissions'), saved = verify.slice(1).filter(r => r[0] === submission.id); if (saved.length !== 1 || saved[0][1] !== submission.reference || saved[0][2] !== submission.form_id || saved[0][3] !== submission.version_id || saved[0][4] !== JSON.stringify(submission)) throw new HttpError(503, 'SUBMISSION_WRITE_UNCONFIRMED'); }
   async listSubmissions() { const rows = await this.rows('Submissions'), found=new Set(), items=[]; for(const row of rows.slice(1).filter(r=>r[0])) { if(found.has(row[0])) throw new HttpError(503,'DUPLICATE_SUBMISSION_ROWS'); found.add(row[0]); let item; try { item=JSON.parse(row[4]); } catch { throw new HttpError(503,'SUBMISSION_RECORD_INVALID'); } if(item.id!==row[0]||item.reference!==row[1]||item.form_id!==row[2]||item.version_id!==row[3]) throw new HttpError(503,'SUBMISSION_RECORD_MISMATCH'); items.push(item); } return items; }

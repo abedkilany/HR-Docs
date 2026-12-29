@@ -1,0 +1,35 @@
+# Form Builder V3
+
+## Scope
+
+V3 continues the current `feature/form-builder-v2` branch and existing app/Worker configuration. It adds no Worker, database, or test environment. V0.5.0, Production deployments, live forms, submissions, Drive files, and Sheets rows were not modified during this work.
+
+## UX and layout changes
+
+- Forms administration now has separate Forms, Incoming applications, Archived, and Deleted tabs. Forms and inbox use bounded lazy lists with independent scroll state, and the inbox keeps its filtering and ordering controls.
+- Compact administration collapses actions into a menu. Status dropdowns expand within their available width; dirty draft state is separate from receiving status. Stop/resume changes the active publication pointer without publishing edits.
+- Archive and deleted-item actions preserve form versions and submissions. Deleted forms can be restored. Submission counts and localized dates remain visible in the list.
+- The builder uses a single-column compact workflow for narrow windows and a split editor/preview at desktop widths. On compact windows, HR can switch between the question list and selected question editor. Applicant field mapping is under Advanced settings; the quick HR-field menu creates and maps a ready-made question in one action.
+- Form preview and public applications share `PublicFormPage`. Header, section, question and logo images can be selected from the device and saved as tagged image assets below the verified Ali Baba HR Drive folder. Public asset reads are separated from submission rate limiting.
+- Submission actions stack vertically when the available card width is narrow. The UI retains Arabic/English direction and responsive layout.
+
+## Regression and safety work
+
+- Draft saves accept incomplete labels/options while strict publication validation remains in place.
+- Copying mapped questions and sections clears stable applicant field keys to avoid duplicate mapping keys.
+- Moving sections warns before removing transitions that would become invalid.
+- Receiving can be paused/resumed independently of unpublished edits. Soft deletion preserves history and submissions.
+- Image upload validates format, size, and image signatures; Drive asset location is constrained to an `HR Form Assets` folder under the verified Ali Baba HR parent. No image upload to live Drive was performed for this change.
+- Automatic background refresh does not show the former full-width progress bar or block the interface.
+
+## Verification
+
+- New Flutter layout regression tests use synthetic data: 240 forms, 80 questions, compact/medium/wide windows, 140% simulated Windows scaling, inbox scrolling, compact editing, and the shared preview. Both tests passed.
+- Worker domain/GoogleStore/API tests: 41/41 passed with synthetic stores and mocked Google APIs, including device-image signature/type/size validation.
+- Flutter analyzer is clean after formatting.
+- Full Flutter test run: all runnable tests passed except `session_test.dart`'s real Windows Credential Manager round-trip, which is gated on building the native vault with `Build_Windows.ps1`. This precondition was not run as part of UI verification.
+- Windows Debug/Hot Reload remains the intended runtime. This code change has not been published to the official Web site and has not written production Google data.
+
+## Remaining acceptance boundary
+
+The code and synthetic tests do not prove a live Drive image upload or a production Web deployment. Keep the official Web update pending owner acceptance. No live application submission was created for this work.

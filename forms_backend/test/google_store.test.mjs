@@ -52,6 +52,23 @@ test('publication changes replace the active pointer and append a version in one
   assert.equal(batches,1);assert.equal(rows[1][2],'false');assert.equal(JSON.parse(rows[1][3]).active,false);assert.equal(rows[2][1],'v2');assert.equal(rows.filter(r=>r[2]==='true').length,1);
 });
 
+test('pausing and resuming a form updates only its existing publication row', async () => {
+  const original={form_id:'f',version_id:'v1',active:true,published_at:'2026-01-01T00:00:00.000Z',form:{id:'f',title_en:'Published snapshot',questions:[]}};
+  const rows=[['Form ID','Version ID','Active','Publication JSON'],['f','v1','true',JSON.stringify(original)]];
+  const writes=[];
+  const store=new GoogleWorkspaceStore({clientId:'id',clientSecret:'secret',refreshToken:'refresh',rootFolderId:'root',spreadsheetId:'db',fetchImpl:async(input,init={})=>{
+    const url=new URL(input); if(url.hostname==='oauth2.googleapis.com')return Response.json({access_token:'token',expires_in:3600});
+    if(init.method==='PUT'){const next=JSON.parse(init.body).values[0];writes.push(next);rows[1]=next;return Response.json({updatedRows:1});}
+    return Response.json({values:rows});
+  }});
+  const paused=await store.setPublicationActive('f',false,'owner');
+  assert.equal(paused.active,false);assert.equal(paused.form.title_en,'Published snapshot');
+  assert.equal(rows.length,2);assert.equal(writes.length,1);assert.equal(rows[1][2],'false');
+  const resumed=await store.setPublicationActive('f',true,'owner');
+  assert.equal(resumed.active,true);assert.equal(resumed.version_id,'v1');
+  assert.equal(rows.length,2);assert.equal(writes.length,2);assert.equal(rows[1][2],'true');
+});
+
 test('submission success requires a read-back match from the Google Sheet', async () => {
   let rows=[['Submission ID','Reference','Form ID','Version ID','Submission JSON']],appends=0;
   const store=new GoogleWorkspaceStore({clientId:'id',clientSecret:'secret',refreshToken:'refresh',rootFolderId:'root',spreadsheetId:'db',fetchImpl:async(input,init={})=>{

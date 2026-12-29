@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'forms_api.dart';
 import 'model.dart';
+import 'public_form_page.dart';
 
 class FormBuilderPage extends StatefulWidget {
   const FormBuilderPage({
@@ -10,10 +12,16 @@ class FormBuilderPage extends StatefulWidget {
     required this.api,
     required this.initial,
     required this.ar,
+    this.active = false,
+    this.hasPublishedVersion = false,
+    this.hasUnpublishedChanges = false,
   });
   final FormsApi api;
   final Record initial;
   final bool ar;
+  final bool active;
+  final bool hasPublishedVersion;
+  final bool hasUnpublishedChanges;
   @override
   State<FormBuilderPage> createState() => _FormBuilderPageState();
 }
@@ -30,7 +38,12 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   int revision = 0;
   final List<Record> undoHistory = [];
   final List<Record> redoHistory = [];
-  bool saving = false, saved = false, previewAr = true, mobilePreview = false;
+  bool saving = false, saved = false, mobilePreview = false;
+  bool mobileQuestionList = true;
+  bool publishing = false;
+  bool uploadingImage = false;
+  late bool activeNow, hasPublishedNow;
+  bool localChanges = false, republished = false;
   String error = '';
   int selected = 0, previewSection = 0;
   final List<int> previewHistory = [];
@@ -45,6 +58,8 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   @override
   void initState() {
     super.initState();
+    activeNow = widget.active;
+    hasPublishedNow = widget.hasPublishedVersion;
     draft = copyRecord(widget.initial);
     draft.putIfAbsent('language', () => 'both');
     draft.putIfAbsent('description_en', () => '');
@@ -52,6 +67,14 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     draft.putIfAbsent('privacy_en', () => '');
     draft.putIfAbsent('privacy_ar', () => '');
     draft.putIfAbsent('sections', () => <Record>[]);
+    draft.putIfAbsent(
+      'branding',
+      () => <String, dynamic>{
+        'primary_color': '#e91e2b',
+        'background_color': '#f5f6f8',
+        'font_family': 'default',
+      },
+    );
     undoHistory.add(copyRecord(draft));
     titleEn = TextEditingController(text: s(draft['title_en']));
     titleAr = TextEditingController(text: s(draft['title_ar']));
@@ -74,6 +97,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
   }
 
   void changed() {
+    localChanges = true;
     final snapshot = copyRecord(draft);
     if (undoHistory.isEmpty ||
         jsonEncode(undoHistory.last) != jsonEncode(snapshot)) {
@@ -165,9 +189,82 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     saveTimer?.cancel();
     if (!saved) {
       await saveDraft();
-      if (!saved) return;
+      if (!saved) {
+        if (!mounted) return;
+        final leaveAnyway = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(t('Changes are not saved', 'التغييرات لم تُحفظ')),
+            content: Text(
+              t(
+                'The latest edits could not be saved. Leave and discard them?',
+                'تعذر حفظ آخر التعديلات. هل تريد المغادرة وفقدانها؟',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(t('Keep editing', 'متابعة التحرير')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(t('Leave', 'مغادرة')),
+              ),
+            ],
+          ),
+        );
+        if (leaveAnyway != true) return;
+      }
     }
     if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> publishOrResume() async {
+    saveTimer?.cancel();
+    if (!saved) {
+      await saveDraft();
+      if (!saved) return;
+    }
+    setState(() {
+      publishing = true;
+      error = '';
+    });
+    try {
+      if (hasPublishedNow &&
+          !localChanges &&
+          (!widget.hasUnpublishedChanges || republished)) {
+        await widget.api.post('staff/forms/${draft['id']}/activation', {
+          'active': true,
+        });
+      } else {
+        await widget.api.post('staff/forms/${draft['id']}/publish', {
+          'active': true,
+        });
+      }
+      if (mounted)
+        setState(() {
+          saved = true;
+          activeNow = true;
+          hasPublishedNow = true;
+          localChanges = false;
+          republished = true;
+        });
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              t(
+                'The form is now accepting applications.',
+                'النموذج يستقبل الطلبات الآن.',
+              ),
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    } finally {
+      if (mounted) setState(() => publishing = false);
+    }
   }
 
   Record newQuestion() => {
@@ -185,13 +282,26 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     setState(() {
       questions.add(newQuestion());
       selected = questions.length - 1;
+      if (MediaQuery.sizeOf(context).width < 760) mobileQuestionList = false;
     });
     changed();
+  }
+
+  void addMappedQuestion(String key) {
+    setState(() {
+      questions.add(newQuestion());
+      selected = questions.length - 1;
+      if (MediaQuery.sizeOf(context).width < 760) mobileQuestionList = false;
+    });
+    applyFieldLibrary(current!, key);
   }
 
   void duplicateQuestion(int index) {
     final copy = copyRecord(questions[index]);
     copy['id'] = uuid();
+    if (s(copy['field_key']).isNotEmpty && copy['field_key'] != 'custom') {
+      copy['field_key'] = 'custom';
+    }
     copy['options'] = ((copy['options'] as List?) ?? const []).map((o) {
       final item = Map<String, dynamic>.from(o as Map);
       item['id'] = uuid();
@@ -352,6 +462,82 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     changed();
   }
 
+  void duplicateSection(int index) {
+    final source = sections[index];
+    final newSectionId = uuid();
+    final originals = questions
+        .where(
+          (q) =>
+              q['section_id'] == source['id'] ||
+              (index == 0 && q['section_id'] == null),
+        )
+        .toList();
+    final questionIds = {for (final q in originals) q['id']: uuid()};
+    final optionIds = <String, String>{};
+    for (final q in originals) {
+      for (final option in (q['options'] as List?) ?? const []) {
+        optionIds[s(option['id'])] = uuid();
+      }
+    }
+    final duplicate = copyRecord(source)..['id'] = newSectionId;
+    duplicate['title_en'] = '${s(source['title_en'])} (Copy)';
+    duplicate['title_ar'] = '${s(source['title_ar'])} (نسخة)';
+    duplicate['transitions'] = [
+      for (final route in (source['transitions'] as List?) ?? const [])
+        {
+          ...Map<String, dynamic>.from(route as Map),
+          'question_id':
+              questionIds[route['question_id']] ?? route['question_id'],
+          'equals': optionIds[s(route['equals'])] ?? route['equals'],
+        },
+    ];
+    final clonedQuestions = originals.map((question) {
+      final copy = copyRecord(question);
+      copy['id'] = questionIds[question['id']];
+      copy['section_id'] = newSectionId;
+      if (copy['field_key'] != null && copy['field_key'] != 'custom')
+        copy['field_key'] = 'custom';
+      copy['options'] = [
+        for (final option in (question['options'] as List?) ?? const [])
+          {
+            ...Map<String, dynamic>.from(option as Map),
+            'id': optionIds[s(option['id'])],
+          },
+      ];
+      if (copy['condition'] is Map) {
+        final rule = Map<String, dynamic>.from(copy['condition'] as Map);
+        rule['question_id'] =
+            questionIds[rule['question_id']] ?? rule['question_id'];
+        rule['equals'] = optionIds[s(rule['equals'])] ?? rule['equals'];
+        copy['condition'] = rule;
+      }
+      if (copy['conditions'] is List) {
+        copy['conditions'] = (copy['conditions'] as List).map((raw) {
+          final rule = Map<String, dynamic>.from(raw as Map);
+          rule['question_id'] =
+              questionIds[rule['question_id']] ?? rule['question_id'];
+          rule['equals'] = optionIds[s(rule['equals'])] ?? rule['equals'];
+          return rule;
+        }).toList();
+      }
+      return copy;
+    }).toList();
+    setState(() {
+      sections.insert(index + 1, duplicate);
+      if (clonedQuestions.isNotEmpty) {
+        final lastOriginal = questions.lastIndexWhere(
+          (q) =>
+              q['section_id'] == source['id'] ||
+              (index == 0 && q['section_id'] == null),
+        );
+        questions.insertAll(lastOriginal + 1, clonedQuestions);
+      }
+      draft['sections'] = sections;
+      draft['questions'] = questions;
+    });
+    changed();
+  }
+
   void removeSection(int index) {
     final id = sections[index]['id'];
     setState(() {
@@ -368,18 +554,58 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     changed();
   }
 
-  void moveSection(int index, int delta) {
+  Future<void> moveSection(int index, int delta) async {
     final destination = index + delta;
     if (destination < 0 || destination >= sections.length) return;
+    final reordered = List<Record>.of(sections);
+    final moving = reordered.removeAt(index);
+    reordered.insert(destination, moving);
+    final nextOrder = {
+      for (var i = 0; i < reordered.length; i++) reordered[i]['id']: i,
+    };
+    var invalidRoutes = 0;
+    for (var i = 0; i < reordered.length; i++) {
+      for (final route in (reordered[i]['transitions'] as List?) ?? const []) {
+        if ((nextOrder[route['target_section_id']] ?? -1) <= i) invalidRoutes++;
+      }
+    }
+    if (invalidRoutes > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            t(
+              'Some routes cannot follow the new order',
+              'بعض المسارات لا تتوافق مع الترتيب الجديد',
+            ),
+          ),
+          content: Text(
+            t(
+              '$invalidRoutes conditional route(s) would point backwards. Continue and remove those routes?',
+              'سيشير $invalidRoutes من المسارات الشرطية إلى قسم سابق. هل تريد المتابعة وحذف هذه المسارات؟',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(t('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('Continue', 'متابعة')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
     setState(() {
-      final section = sections.removeAt(index);
-      sections.insert(destination, section);
-      final order = {
-        for (var i = 0; i < sections.length; i++) sections[i]['id']: i,
-      };
+      sections
+        ..clear()
+        ..addAll(reordered);
       for (var i = 0; i < sections.length; i++) {
         ((sections[i]['transitions'] as List?) ?? <Record>[]).removeWhere(
-          (rule) => (order[rule['target_section_id']] ?? -1) <= i,
+          (rule) => (nextOrder[rule['target_section_id']] ?? -1) <= i,
         );
       }
       draft['sections'] = sections;
@@ -600,6 +826,88 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     );
   }
 
+  Future<void> uploadImage(Record target, String key) async {
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Images',
+            extensions: ['png', 'jpg', 'jpeg', 'webp'],
+          ),
+        ],
+      );
+      if (file == null) return;
+      setState(() {
+        uploadingImage = true;
+        error = '';
+      });
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+        throw StateError(
+          t(
+            'Choose an image up to 5 MiB.',
+            'اختر صورة بحجم لا يتجاوز 5 ميغابايت.',
+          ),
+        );
+      }
+      final name = file.name.toLowerCase();
+      final mime = name.endsWith('.png')
+          ? 'image/png'
+          : name.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+      final result = await widget.api.post('staff/assets', {
+        'file': {
+          'id': uuid(),
+          'name': file.name,
+          'mime': mime,
+          'data': base64Encode(bytes),
+        },
+      });
+      final asset = result['asset'] as Map;
+      target[key] = widget.api
+          .uri('public/assets/${s(asset['id'])}')
+          .toString();
+      changed();
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    } finally {
+      if (mounted) setState(() => uploadingImage = false);
+    }
+  }
+
+  Widget imageUrlField(Record target, String key, String label) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      TextFormField(
+        key: ValueKey('image-${target['id']}-$key-${s(target[key])}'),
+        initialValue: s(target[key]),
+        keyboardType: TextInputType.url,
+        decoration: InputDecoration(labelText: label),
+        onChanged: (value) =>
+            setField(target, key, value.trim().isEmpty ? null : value.trim()),
+      ),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton.icon(
+          onPressed: uploadingImage ? null : () => uploadImage(target, key),
+          icon: uploadingImage
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.upload_file_outlined),
+          label: Text(
+            uploadingImage
+                ? t('Uploading image…', 'جارٍ رفع الصورة…')
+                : t('Upload from device', 'رفع من الجهاز'),
+          ),
+        ),
+      ),
+    ],
+  );
+
   Widget optionsEditor(Record q) {
     final options = ((q['options'] as List?) ?? const []).cast<Record>();
     return Column(
@@ -743,19 +1051,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
           ),
           onChanged: (v) => setField(q, 'description', v),
         ),
-        TextFormField(
-          initialValue: s(q['image_url']),
-          keyboardType: TextInputType.url,
-          decoration: InputDecoration(
-            labelText: t('Image URL (HTTPS)', 'رابط الصورة (HTTPS)'),
-            helperText: t(
-              'Optional image shown with this question.',
-              'صورة اختيارية تظهر مع هذا السؤال.',
-            ),
-          ),
-          onChanged: (v) =>
-              setField(q, 'image_url', v.trim().isEmpty ? null : v.trim()),
-        ),
+        imageUrlField(q, 'image_url', t('Question image', 'صورة السؤال')),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: s(q['type']),
@@ -805,62 +1101,69 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
             changed();
           },
         ),
-        DropdownButtonFormField<String>(
-          initialValue: s(q['field_key']).isEmpty
-              ? 'custom'
-              : s(q['field_key']),
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: t('Applicant field', 'حقل المتقدم'),
-          ),
-          items: [
-            for (final entry in <String, String>{
-              'custom': t('Custom answer', 'إجابة مخصصة'),
-              'full_name': t('Full name', 'الاسم الكامل'),
-              'arabic_name': t('Name in Arabic', 'الاسم بالعربية'),
-              'birth_date': t('Date of birth', 'تاريخ الميلاد'),
-              'position': t('Position requested', 'الوظيفة المطلوبة'),
-              'education': t('Education level', 'المستوى التعليمي'),
-              'department': t('Department', 'القسم'),
-              'phone': t('Phone number', 'رقم الهاتف'),
-              'email': t('Email address', 'البريد الإلكتروني'),
-              'residence': t('Residence', 'مكان السكن'),
-              'experience': t('Experience', 'الخبرة'),
-              'employment_status': t('Employment status', 'الوضع الوظيفي'),
-              'expected_salary': t('Expected salary', 'الراتب المتوقع'),
-              'cv': t('Resume / CV', 'السيرة الذاتية'),
-              'documents': t('Other documents', 'مستندات أخرى'),
-            }.entries)
-              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(t('Advanced settings', 'إعدادات متقدمة')),
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: s(q['field_key']).isEmpty
+                  ? 'custom'
+                  : s(q['field_key']),
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: t('Applicant field', 'حقل المتقدم'),
+              ),
+              items: [
+                for (final entry in <String, String>{
+                  'custom': t('Custom answer', 'إجابة مخصصة'),
+                  'full_name': t('Full name', 'الاسم الكامل'),
+                  'arabic_name': t('Name in Arabic', 'الاسم بالعربية'),
+                  'birth_date': t('Date of birth', 'تاريخ الميلاد'),
+                  'position': t('Position requested', 'الوظيفة المطلوبة'),
+                  'education': t('Education level', 'المستوى التعليمي'),
+                  'department': t('Department', 'القسم'),
+                  'phone': t('Phone number', 'رقم الهاتف'),
+                  'email': t('Email address', 'البريد الإلكتروني'),
+                  'residence': t('Residence', 'مكان السكن'),
+                  'experience': t('Experience', 'الخبرة'),
+                  'employment_status': t('Employment status', 'الوضع الوظيفي'),
+                  'expected_salary': t('Expected salary', 'الراتب المتوقع'),
+                  'cv': t('Resume / CV', 'السيرة الذاتية'),
+                  'documents': t('Other documents', 'مستندات أخرى'),
+                }.entries)
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => applyFieldLibrary(q, value));
+              },
+            ),
+            if (sections.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue:
+                    sections.any((item) => item['id'] == q['section_id'])
+                    ? s(q['section_id'])
+                    : null,
+                decoration: InputDecoration(labelText: t('Section', 'القسم')),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('—')),
+                  for (final section in sections)
+                    DropdownMenuItem(
+                      value: s(section['id']),
+                      child: Text(
+                        s(section[language == 'ar' ? 'title_ar' : 'title_en']),
+                      ),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value == null || value.isEmpty)
+                    q.remove('section_id');
+                  else
+                    q['section_id'] = value;
+                  changed();
+                },
+              ),
           ],
-          onChanged: (value) {
-            if (value != null) setState(() => applyFieldLibrary(q, value));
-          },
         ),
-        if (sections.isNotEmpty)
-          DropdownButtonFormField<String>(
-            initialValue: sections.any((item) => item['id'] == q['section_id'])
-                ? s(q['section_id'])
-                : null,
-            decoration: InputDecoration(labelText: t('Section', 'القسم')),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('—')),
-              for (final section in sections)
-                DropdownMenuItem(
-                  value: s(section['id']),
-                  child: Text(
-                    s(section[language == 'ar' ? 'title_ar' : 'title_en']),
-                  ),
-                ),
-            ],
-            onChanged: (value) {
-              if (value == null || value.isEmpty)
-                q.remove('section_id');
-              else
-                q['section_id'] = value;
-              changed();
-            },
-          ),
         if (q['type'] == 'number' || q['type'] == 'rating')
           Row(
             children: [
@@ -1127,237 +1430,20 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     );
   }
 
-  Widget preview() {
-    final language = previewAr ? 'ar' : 'en';
-    final page = sections.isEmpty
-        ? 0
-        : previewSection.clamp(0, sections.length - 1);
-    final visibleQuestions = questions.where((q) {
-      if (sections.isNotEmpty &&
-          q['section_id'] != sections[page]['id'] &&
-          !(page == 0 && q['section_id'] == null))
-        return false;
-      final rules = [
-        ...(q['condition'] is Map ? [q['condition']] : const []),
-        ...((q['conditions'] as List?) ?? const []),
-      ];
-      if (rules.isEmpty) return true;
-      final matches = rules.map((rule) {
-        final value = _previewAnswers[s(rule['question_id'])];
-        return value is List
-            ? value.contains(rule['equals'])
-            : value == rule['equals'];
-      }).toList();
-      return q['condition_operator'] == 'any'
-          ? matches.any((value) => value)
-          : matches.every((value) => value);
-    }).toList();
-    int? previewNext() {
-      if (sections.isEmpty) return null;
-      for (final route
-          in (sections[page]['transitions'] as List?) ?? const []) {
-        final value = _previewAnswers[s(route['question_id'])];
-        final matches = value is List
-            ? value.contains(route['equals'])
-            : value == route['equals'];
-        if (matches) {
-          final target = sections.indexWhere(
-            (item) => item['id'] == route['target_section_id'],
-          );
-          if (target > page) return target;
-        }
-      }
-      return page + 1 < sections.length ? page + 1 : null;
-    }
-
-    final nextPage = previewNext();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    t('Applicant preview', 'معاينة المتقدم'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'العربية',
-                  onPressed: () => setState(() => previewAr = true),
-                  icon: const Text('ع'),
-                ),
-                IconButton(
-                  tooltip: 'English',
-                  onPressed: () => setState(() => previewAr = false),
-                  icon: const Text('EN'),
-                ),
-              ],
-            ),
-            const Divider(),
-            Text(
-              s(draft[previewAr ? 'title_ar' : 'title_en']),
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            imagePreview(s(draft['image_url'])),
-            if (s(
-              draft[previewAr ? 'description_ar' : 'description_en'],
-            ).isNotEmpty)
-              Text(s(draft[previewAr ? 'description_ar' : 'description_en'])),
-            imagePreview(s(draft['image_url'])),
-            if (sections.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: (page + 1) / sections.length),
-              const SizedBox(height: 8),
-              Text(
-                s(sections[page][previewAr ? 'title_ar' : 'title_en']),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (s(
-                sections[page][previewAr ? 'description_ar' : 'description_en'],
-              ).isNotEmpty)
-                Text(
-                  s(
-                    sections[page][previewAr
-                        ? 'description_ar'
-                        : 'description_en'],
-                  ),
-                ),
-              imagePreview(s(sections[page]['image_url']), height: 100),
-            ],
-            const SizedBox(height: 12),
-            Expanded(
-              child: ListView(
-                children: [
-                  for (final q in visibleQuestions)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 13),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          imagePreview(s(q['image_url']), height: 110),
-                          _previewField(q, language),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (sections.isNotEmpty && previewHistory.isNotEmpty)
-              OutlinedButton.icon(
-                onPressed: () => setState(
-                  () => previewSection = previewHistory.removeLast(),
-                ),
-                icon: const Icon(Icons.arrow_back),
-                label: Text(t('Previous page', 'الصفحة السابقة')),
-              ),
-            if (nextPage != null)
-              FilledButton.icon(
-                onPressed: () => setState(() {
-                  previewHistory.add(page);
-                  previewSection = nextPage;
-                }),
-                icon: const Icon(Icons.arrow_forward),
-                label: Text(t('Continue preview', 'متابعة المعاينة')),
-              )
-            else
-              OutlinedButton(
-                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      t(
-                        'Preview only. Publish to accept applications.',
-                        'هذه معاينة فقط. انشر النموذج لاستقبال الطلبات.',
-                      ),
-                    ),
-                  ),
-                ),
-                child: Text(t('Submit preview', 'إرسال تجريبي')),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  final Map<String, dynamic> _previewAnswers = {};
-  Widget _previewField(Record q, String language) {
-    final label = s(q[language == 'ar' ? 'label_ar' : 'label_en']);
-    final hint = q['required'] == true ? '$label *' : label;
-    if (['choice', 'select', 'yes_no'].contains(q['type']))
-      return DropdownButtonFormField<String>(
-        decoration: InputDecoration(labelText: hint),
-        items: [
-          for (final o in ((q['options'] as List?) ?? const []))
-            DropdownMenuItem(value: s(o['id']), child: Text(s(o[language]))),
-        ],
-        onChanged: (v) => setState(() => _previewAnswers[s(q['id'])] = v),
-      );
-    if (q['type'] == 'multi_choice')
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(hint),
-          for (final o in ((q['options'] as List?) ?? const []))
-            CheckboxListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(s(o[language])),
-              value: ((_previewAnswers[s(q['id'])] as List?) ?? const [])
-                  .contains(o['id']),
-              onChanged: (v) {
-                final values =
-                    ((_previewAnswers[s(q['id'])] as List?) ?? const [])
-                        .toList();
-                v == true ? values.add(o['id']) : values.remove(o['id']);
-                setState(() => _previewAnswers[s(q['id'])] = values);
-              },
-            ),
-        ],
-      );
-    if (q['type'] == 'rating')
-      return DropdownButtonFormField<int>(
-        decoration: InputDecoration(labelText: hint),
-        items: [
-          for (
-            var i = (q['min'] as int?) ?? 1;
-            i <= ((q['max'] as int?) ?? 5);
-            i++
-          )
-            DropdownMenuItem(value: i, child: Text('$i')),
-        ],
-        onChanged: (v) => setState(() => _previewAnswers[s(q['id'])] = v),
-      );
-    if (q['type'] == 'attachment' || q['type'] == 'attachments')
-      return InputDecorator(
-        decoration: InputDecoration(
-          labelText: hint,
-          suffixIcon: const Icon(Icons.attach_file),
-        ),
-        child: Text(t('File upload', 'رفع ملف')),
-      );
-    return TextFormField(
-      key: ValueKey('preview-${q['id']}'),
-      initialValue: s(_previewAnswers[q['id']]),
-      maxLines: q['type'] == 'long_text' ? 3 : 1,
-      keyboardType: q['type'] == 'number'
-          ? TextInputType.number
-          : q['type'] == 'email'
-          ? TextInputType.emailAddress
-          : q['type'] == 'phone'
-          ? TextInputType.phone
-          : TextInputType.text,
-      decoration: InputDecoration(labelText: hint),
-      onChanged: (v) => _previewAnswers[s(q['id'])] = v,
-    );
-  }
-
+  Widget preview() => PublicFormPage(
+    key: ValueKey('preview-${s(draft['id'])}'),
+    formId: s(draft['id']),
+    previewForm: draft,
+  );
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 1150;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 760;
+    final wide = width >= 1150;
+    final showPublish =
+        !activeNow ||
+        localChanges ||
+        (widget.hasUnpublishedChanges && !republished);
     return PopScope(
       canPop: saved && !saving,
       onPopInvokedWithResult: (didPop, _) {
@@ -1370,18 +1456,29 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
             onPressed: leave,
             icon: const Icon(Icons.arrow_back),
           ),
+          leadingWidth: compact && !mobilePreview && !mobileQuestionList
+              ? 96
+              : null,
           title: Text(t('Form builder', 'محرر النماذج')),
           actions: [
-            IconButton(
-              tooltip: t('Undo', 'تراجع'),
-              onPressed: undoHistory.length > 1 ? undo : null,
-              icon: const Icon(Icons.undo),
-            ),
-            IconButton(
-              tooltip: t('Redo', 'إعادة'),
-              onPressed: redoHistory.isNotEmpty ? redo : null,
-              icon: const Icon(Icons.redo),
-            ),
+            if (compact && !mobilePreview && !mobileQuestionList)
+              IconButton(
+                tooltip: t('Questions', 'الأسئلة'),
+                onPressed: () => setState(() => mobileQuestionList = true),
+                icon: const Icon(Icons.list),
+              ),
+            if (!compact)
+              IconButton(
+                tooltip: t('Undo', 'تراجع'),
+                onPressed: undoHistory.length > 1 ? undo : null,
+                icon: const Icon(Icons.undo),
+              ),
+            if (!compact)
+              IconButton(
+                tooltip: t('Redo', 'إعادة'),
+                onPressed: redoHistory.isNotEmpty ? redo : null,
+                icon: const Icon(Icons.redo),
+              ),
             if (!wide)
               IconButton(
                 tooltip: mobilePreview
@@ -1394,23 +1491,74 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                       : Icons.visibility_outlined,
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Text(
-                  saving
-                      ? t('Saving…', 'جارٍ الحفظ…')
-                      : saved
-                      ? t('All changes saved', 'كل التغييرات محفوظة')
-                      : t('Unsaved changes', 'تغييرات غير محفوظة'),
+            if (wide)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(
+                  child: Text(
+                    saving
+                        ? t('Saving…', 'جارٍ الحفظ…')
+                        : saved
+                        ? t('Saved', 'تم الحفظ')
+                        : t('Not saved', 'غير محفوظ'),
+                  ),
                 ),
               ),
-            ),
-            FilledButton.icon(
-              onPressed: saving ? null : saveDraft,
-              icon: const Icon(Icons.save_outlined),
-              label: Text(t('Save', 'حفظ')),
-            ),
+            if (wide)
+              FilledButton.icon(
+                onPressed: saving ? null : saveDraft,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(t('Save', 'حفظ')),
+              ),
+            if (wide && showPublish)
+              FilledButton.tonalIcon(
+                onPressed: saving || publishing ? null : publishOrResume,
+                icon: const Icon(Icons.publish_outlined),
+                label: Text(
+                  hasPublishedNow && !localChanges
+                      ? t('Resume', 'استئناف')
+                      : t('Publish', 'نشر'),
+                ),
+              ),
+            if (!wide)
+              PopupMenuButton<String>(
+                tooltip: t('Save and publish actions', 'إجراءات الحفظ والنشر'),
+                onSelected: (value) {
+                  if (value == 'undo') undo();
+                  if (value == 'redo') redo();
+                  if (value == 'save') saveDraft();
+                  if (value == 'publish') publishOrResume();
+                },
+                itemBuilder: (_) => [
+                  if (undoHistory.length > 1)
+                    PopupMenuItem(
+                      value: 'undo',
+                      child: Text(t('Undo', 'تراجع')),
+                    ),
+                  if (redoHistory.isNotEmpty)
+                    PopupMenuItem(
+                      value: 'redo',
+                      child: Text(t('Redo', 'إعادة')),
+                    ),
+                  PopupMenuItem(
+                    value: 'save',
+                    child: Text(
+                      saving
+                          ? t('Saving…', 'جارٍ الحفظ…')
+                          : t('Save draft', 'حفظ المسودة'),
+                    ),
+                  ),
+                  if (showPublish)
+                    PopupMenuItem(
+                      value: 'publish',
+                      child: Text(
+                        hasPublishedNow && !localChanges
+                            ? t('Resume receiving', 'استئناف الاستقبال')
+                            : t('Publish / republish', 'نشر / إعادة النشر'),
+                      ),
+                    ),
+                ],
+              ),
             const SizedBox(width: 10),
           ],
         ),
@@ -1437,45 +1585,19 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                         child: preview(),
                       ),
                     ),
-                  if (!mobilePreview || wide) ...[
-                    SizedBox(
-                      width: wide ? 265 : 230,
+                  if (compact && !mobilePreview && mobileQuestionList)
+                    Expanded(
                       child: Card(
                         margin: const EdgeInsets.all(10),
                         child: Column(
                           children: [
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: DropdownButtonFormField<String>(
-                                initialValue: s(draft['language']),
-                                decoration: InputDecoration(
-                                  labelText: t('Form language', 'لغة النموذج'),
-                                ),
-                                items: [
-                                  DropdownMenuItem(
-                                    value: 'both',
-                                    child: Text(
-                                      t(
-                                        'Arabic and English',
-                                        'العربية والإنجليزية',
-                                      ),
-                                    ),
-                                  ),
-                                  const DropdownMenuItem(
-                                    value: 'ar',
-                                    child: Text('العربية'),
-                                  ),
-                                  const DropdownMenuItem(
-                                    value: 'en',
-                                    child: Text('English'),
-                                  ),
-                                ],
-                                onChanged: (v) {
-                                  if (v != null) {
-                                    setState(() => draft['language'] = v);
-                                    changed();
-                                  }
-                                },
+                            ListTile(
+                              title: Text(t('Questions', 'الأسئلة')),
+                              trailing: IconButton(
+                                tooltip: t('Form settings', 'إعدادات النموذج'),
+                                icon: const Icon(Icons.tune),
+                                onPressed: () =>
+                                    setState(() => mobileQuestionList = false),
                               ),
                             ),
                             Expanded(
@@ -1484,47 +1606,321 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                 itemCount: questions.length,
                                 onReorderItem: (from, to) {
                                   setState(() {
-                                    final q = questions.removeAt(from);
-                                    questions.insert(to, q);
+                                    final item = questions.removeAt(from);
+                                    questions.insert(to, item);
                                     selected = to;
                                   });
                                   changed();
                                 },
                                 itemBuilder: (context, index) {
-                                  final q = questions[index];
+                                  final item = questions[index];
+                                  final title = s(
+                                    item[ar ? 'label_ar' : 'label_en'],
+                                  );
                                   return ListTile(
-                                    key: ValueKey(q['id']),
-                                    selected: index == selected,
+                                    key: ValueKey(
+                                      'compact-question-${item['id']}',
+                                    ),
                                     leading: const Icon(Icons.drag_indicator),
                                     title: Text(
-                                      s(q[ar ? 'label_ar' : 'label_en']).isEmpty
+                                      title.isEmpty
                                           ? t(
                                               'Untitled question',
                                               'سؤال بلا عنوان',
                                             )
-                                          : s(q[ar ? 'label_ar' : 'label_en']),
+                                          : title,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    subtitle: Text(s(q['type'])),
-                                    onTap: () =>
-                                        setState(() => selected = index),
+                                    subtitle: Text(s(item['type'])),
+                                    onTap: () => setState(() {
+                                      selected = index;
+                                      mobileQuestionList = false;
+                                    }),
                                   );
                                 },
                               ),
                             ),
                             Padding(
                               padding: const EdgeInsets.all(10),
-                              child: FilledButton.icon(
-                                onPressed: addQuestion,
-                                icon: const Icon(Icons.add),
-                                label: Text(t('Add question', 'إضافة سؤال')),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: addQuestion,
+                                    icon: const Icon(Icons.add),
+                                    label: Text(
+                                      t('Add question', 'إضافة سؤال'),
+                                    ),
+                                  ),
+                                  PopupMenuButton<String>(
+                                    onSelected: addMappedQuestion,
+                                    itemBuilder: (_) => [
+                                      for (final entry
+                                          in <String, List<String>>{
+                                            'full_name': [
+                                              'Full name',
+                                              'الاسم الكامل',
+                                            ],
+                                            'arabic_name': [
+                                              'Name in Arabic',
+                                              'الاسم بالعربية',
+                                            ],
+                                            'birth_date': [
+                                              'Date of birth',
+                                              'تاريخ الميلاد',
+                                            ],
+                                            'phone': ['Phone', 'الهاتف'],
+                                            'email': [
+                                              'Email',
+                                              'البريد الإلكتروني',
+                                            ],
+                                            'residence': [
+                                              'Residence',
+                                              'مكان السكن',
+                                            ],
+                                            'department': [
+                                              'Department',
+                                              'القسم',
+                                            ],
+                                            'position': ['Position', 'الوظيفة'],
+                                            'education': [
+                                              'Education',
+                                              'التعليم',
+                                            ],
+                                            'experience': [
+                                              'Experience',
+                                              'الخبرة',
+                                            ],
+                                            'employment_status': [
+                                              'Employment status',
+                                              'الوضع الوظيفي',
+                                            ],
+                                            'expected_salary': [
+                                              'Expected salary',
+                                              'الراتب المتوقع',
+                                            ],
+                                            'cv': [
+                                              'Resume / CV',
+                                              'السيرة الذاتية',
+                                            ],
+                                            'documents': [
+                                              'Other documents',
+                                              'مستندات أخرى',
+                                            ],
+                                          }.entries)
+                                        PopupMenuItem(
+                                          value: entry.key,
+                                          child: Text(
+                                            t(entry.value[0], entry.value[1]),
+                                          ),
+                                        ),
+                                    ],
+                                    child: OutlinedButton.icon(
+                                      onPressed: null,
+                                      icon: const Icon(
+                                        Icons.person_add_alt_1_outlined,
+                                      ),
+                                      label: Text(
+                                        t(
+                                          'Add ready HR field',
+                                          'إضافة حقل توظيف جاهز',
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
+                  if ((!mobilePreview || wide) &&
+                      !(compact && mobileQuestionList)) ...[
+                    if (!compact)
+                      SizedBox(
+                        width: wide ? 265 : 230,
+                        child: Card(
+                          margin: const EdgeInsets.all(10),
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: DropdownButtonFormField<String>(
+                                  isExpanded: true,
+                                  initialValue: s(draft['language']),
+                                  decoration: InputDecoration(
+                                    labelText: t(
+                                      'Form language',
+                                      'لغة النموذج',
+                                    ),
+                                  ),
+                                  items: [
+                                    DropdownMenuItem(
+                                      value: 'both',
+                                      child: Text(
+                                        t(
+                                          'Arabic and English',
+                                          'العربية والإنجليزية',
+                                        ),
+                                      ),
+                                    ),
+                                    const DropdownMenuItem(
+                                      value: 'ar',
+                                      child: Text('العربية'),
+                                    ),
+                                    const DropdownMenuItem(
+                                      value: 'en',
+                                      child: Text('English'),
+                                    ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => draft['language'] = v);
+                                      changed();
+                                    }
+                                  },
+                                ),
+                              ),
+                              Expanded(
+                                child: ReorderableListView.builder(
+                                  padding: const EdgeInsets.all(8),
+                                  itemCount: questions.length,
+                                  onReorderItem: (from, to) {
+                                    setState(() {
+                                      final q = questions.removeAt(from);
+                                      questions.insert(to, q);
+                                      selected = to;
+                                    });
+                                    changed();
+                                  },
+                                  itemBuilder: (context, index) {
+                                    final q = questions[index];
+                                    return ListTile(
+                                      key: ValueKey(q['id']),
+                                      selected: index == selected,
+                                      leading: const Icon(Icons.drag_indicator),
+                                      title: Text(
+                                        s(
+                                              q[ar ? 'label_ar' : 'label_en'],
+                                            ).isEmpty
+                                            ? t(
+                                                'Untitled question',
+                                                'سؤال بلا عنوان',
+                                              )
+                                            : s(
+                                                q[ar ? 'label_ar' : 'label_en'],
+                                              ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(s(q['type'])),
+                                      onTap: () =>
+                                          setState(() => selected = index),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    FilledButton.icon(
+                                      onPressed: addQuestion,
+                                      icon: const Icon(Icons.add),
+                                      label: Text(
+                                        t('Add question', 'إضافة سؤال'),
+                                      ),
+                                    ),
+                                    PopupMenuButton<String>(
+                                      onSelected: addMappedQuestion,
+                                      itemBuilder: (_) => [
+                                        for (final entry
+                                            in <String, List<String>>{
+                                              'full_name': [
+                                                'Full name',
+                                                'الاسم الكامل',
+                                              ],
+                                              'arabic_name': [
+                                                'Name in Arabic',
+                                                'الاسم بالعربية',
+                                              ],
+                                              'birth_date': [
+                                                'Date of birth',
+                                                'تاريخ الميلاد',
+                                              ],
+                                              'phone': ['Phone', 'الهاتف'],
+                                              'email': [
+                                                'Email',
+                                                'البريد الإلكتروني',
+                                              ],
+                                              'residence': [
+                                                'Residence',
+                                                'مكان السكن',
+                                              ],
+                                              'department': [
+                                                'Department',
+                                                'القسم',
+                                              ],
+                                              'position': [
+                                                'Position',
+                                                'الوظيفة',
+                                              ],
+                                              'education': [
+                                                'Education',
+                                                'التعليم',
+                                              ],
+                                              'experience': [
+                                                'Experience',
+                                                'الخبرة',
+                                              ],
+                                              'employment_status': [
+                                                'Employment status',
+                                                'الوضع الوظيفي',
+                                              ],
+                                              'expected_salary': [
+                                                'Expected salary',
+                                                'الراتب المتوقع',
+                                              ],
+                                              'cv': [
+                                                'Resume / CV',
+                                                'السيرة الذاتية',
+                                              ],
+                                              'documents': [
+                                                'Other documents',
+                                                'مستندات أخرى',
+                                              ],
+                                            }.entries)
+                                          PopupMenuItem(
+                                            value: entry.key,
+                                            child: Text(
+                                              t(entry.value[0], entry.value[1]),
+                                            ),
+                                          ),
+                                      ],
+                                      child: OutlinedButton.icon(
+                                        onPressed: null,
+                                        icon: const Icon(
+                                          Icons.person_add_alt_1_outlined,
+                                        ),
+                                        label: Text(
+                                          t(
+                                            'Add ready HR field',
+                                            'إضافة حقل توظيف جاهز',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     Expanded(
                       flex: wide ? 4 : 5,
                       child: ListView(
@@ -1550,21 +1946,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                       titleAr,
                                       onChanged: (v) => draft['title_ar'] = v,
                                     ),
-                                  TextFormField(
-                                    initialValue: s(draft['image_url']),
-                                    keyboardType: TextInputType.url,
-                                    decoration: InputDecoration(
-                                      labelText: t(
-                                        'Header image URL (HTTPS)',
-                                        'رابط صورة رأس النموذج (HTTPS)',
-                                      ),
-                                    ),
-                                    onChanged: (v) {
-                                      draft['image_url'] = v.trim().isEmpty
-                                          ? null
-                                          : v.trim();
-                                      changed();
-                                    },
+                                  imageUrlField(
+                                    draft,
+                                    'image_url',
+                                    t('Header image', 'صورة رأس النموذج'),
                                   ),
                                   if (draft['language'] != 'ar')
                                     field(
@@ -1680,6 +2065,126 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                               ),
                             ),
                           ),
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    t('Branding', 'هوية النموذج'),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleLarge,
+                                  ),
+                                  Text(
+                                    t(
+                                      'Ali Baba colors and logo are used by default. Customize them for this form.',
+                                      'تُستخدم ألوان وشعار علي بابا افتراضياً. يمكنك تخصيصها لهذا النموذج.',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  imageUrlField(
+                                    draft['branding'] as Record,
+                                    'logo_url',
+                                    t('Logo image', 'الشعار'),
+                                  ),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            (draft['branding']
+                                                as Map)['primary_color'],
+                                          ),
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Primary color (#RRGGBB)',
+                                              'اللون الأساسي (#RRGGBB)',
+                                            ),
+                                          ),
+                                          onChanged: (value) => setField(
+                                            draft['branding'] as Record,
+                                            'primary_color',
+                                            value,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: TextFormField(
+                                          initialValue: s(
+                                            (draft['branding']
+                                                as Map)['background_color'],
+                                          ),
+                                          decoration: InputDecoration(
+                                            labelText: t(
+                                              'Background color (#RRGGBB)',
+                                              'لون الخلفية (#RRGGBB)',
+                                            ),
+                                          ),
+                                          onChanged: (value) => setField(
+                                            draft['branding'] as Record,
+                                            'background_color',
+                                            value,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  DropdownButtonFormField<String>(
+                                    key: ValueKey(
+                                      'font-${s((draft['branding'] as Map)['font_family'])}',
+                                    ),
+                                    initialValue:
+                                        s(
+                                          (draft['branding']
+                                              as Map)['font_family'],
+                                        ).isEmpty
+                                        ? 'default'
+                                        : s(
+                                            (draft['branding']
+                                                as Map)['font_family'],
+                                          ),
+                                    decoration: InputDecoration(
+                                      labelText: t('Font', 'الخط'),
+                                    ),
+                                    items: [
+                                      DropdownMenuItem(
+                                        value: 'default',
+                                        child: Text(
+                                          t(
+                                            'Application default',
+                                            'الخط الافتراضي',
+                                          ),
+                                        ),
+                                      ),
+                                      const DropdownMenuItem(
+                                        value: 'Arial',
+                                        child: Text('Arial'),
+                                      ),
+                                      const DropdownMenuItem(
+                                        value: 'Georgia',
+                                        child: Text('Georgia'),
+                                      ),
+                                      const DropdownMenuItem(
+                                        value: 'Segoe UI',
+                                        child: Text('Segoe UI'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      if (value != null)
+                                        setField(
+                                          draft['branding'] as Record,
+                                          'font_family',
+                                          value,
+                                        );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                           if (sections.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             Text(
@@ -1714,6 +2219,14 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                         icon: const Icon(
                                           Icons.keyboard_arrow_down,
                                         ),
+                                      ),
+                                      IconButton(
+                                        tooltip: t(
+                                          'Duplicate section',
+                                          'نسخ القسم',
+                                        ),
+                                        onPressed: () => duplicateSection(i),
+                                        icon: const Icon(Icons.copy_outlined),
                                       ),
                                       IconButton(
                                         tooltip: t(
@@ -1791,20 +2304,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                           changed();
                                         },
                                       ),
-                                    TextFormField(
-                                      initialValue: s(sections[i]['image_url']),
-                                      keyboardType: TextInputType.url,
-                                      decoration: InputDecoration(
-                                        labelText: t(
-                                          'Section image URL (HTTPS)',
-                                          'رابط صورة القسم (HTTPS)',
-                                        ),
-                                      ),
-                                      onChanged: (v) {
-                                        sections[i]['image_url'] =
-                                            v.trim().isEmpty ? null : v.trim();
-                                        changed();
-                                      },
+                                    imageUrlField(
+                                      sections[i],
+                                      'image_url',
+                                      t('Section image', 'صورة القسم'),
                                     ),
                                     transitionEditor(i),
                                   ],

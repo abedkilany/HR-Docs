@@ -1,0 +1,196 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ali_baba_recruitment/forms_api.dart';
+import 'package:ali_baba_recruitment/forms_page.dart';
+import 'package:ali_baba_recruitment/form_builder_page.dart';
+import 'package:ali_baba_recruitment/store.dart';
+
+void main() {
+  testWidgets(
+    'forms and inbox remain scrollable across window sizes with many records',
+    (tester) async {
+      final forms = List.generate(
+        240,
+        (index) => {
+          'form_id': 'synthetic-form-$index',
+          'form': {
+            'title_en':
+                'Synthetic recruitment form ${index.toString().padLeft(3, '0')}',
+            'title_ar': 'نموذج توظيف اصطناعي $index',
+            'updated_at': DateTime.utc(
+              2026,
+              1,
+              1,
+            ).add(Duration(days: index)).toIso8601String(),
+          },
+          'active': index.isEven,
+          'submission_count': index * 3,
+          'latest_published_at': index.isEven
+              ? '2026-01-01T00:00:00.000Z'
+              : null,
+          'has_unpublished_changes': index % 5 == 0,
+          'archived': index % 17 == 0,
+          'deleted': index % 29 == 0,
+        },
+      );
+      final api = FormsApi(
+        enabled: true,
+        origin: Uri.parse('https://hr-layout.example.test'),
+        authorizationToken: () async => 'synthetic-token',
+        client: MockClient((request) async {
+          final payload = request.url.path.endsWith('/staff/forms')
+              ? {'status': 'PASS', 'items': forms}
+              : {'status': 'PASS', 'items': <Object>[]};
+          return http.Response(
+            jsonEncode(payload),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      final store = WorkspaceStore()
+        ..ready = true
+        ..loaded = true;
+      addTearDown(() {
+        store.dispose();
+        api.close();
+      });
+
+      final sizes = [
+        const Size(320, 568),
+        const Size(390, 640),
+        const Size(768, 900),
+        const Size(1440, 900),
+      ];
+      for (var i = 0; i < sizes.length; i++) {
+        final size = sizes[i];
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = size.width == 390 ? 1.4 : 1;
+        if (i == 0) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: FormsAdminPage(ar: false, store: store, api: api),
+              ),
+            ),
+          );
+        } else {
+          await tester.pump();
+          final formsTab = find.text('Forms');
+          await tester.ensureVisible(formsTab);
+          await tester.tap(formsTab);
+        }
+        await tester.pumpAndSettle();
+        final layoutError = tester.takeException();
+        expect(
+          layoutError,
+          isNull,
+          reason: 'Layout overflow at $size: $layoutError',
+        );
+        expect(find.byType(ListView), findsWidgets);
+        await tester.drag(find.byType(ListView).first, const Offset(0, -900));
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Scrolling overflow at $size',
+        );
+        final inboxTab = find.text('Incoming applications');
+        await tester.ensureVisible(inboxTab);
+        await tester.tap(inboxTab);
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Inbox overflow at $size',
+        );
+      }
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    },
+  );
+
+  testWidgets(
+    'builder and shared preview stay usable on compact and wide windows',
+    (tester) async {
+      final questions = List.generate(
+        80,
+        (index) => {
+          'id': '00000000-0000-4000-8000-${index.toString().padLeft(12, '0')}',
+          'type': 'text',
+          'label_en': 'Synthetic question ${index.toString().padLeft(3, '0')}',
+          'label_ar': 'سؤال اصطناعي $index',
+          'required': true,
+          'field_key': 'custom',
+        },
+      );
+      final api = FormsApi(
+        enabled: true,
+        origin: Uri.parse('https://hr-builder-layout.example.test'),
+        authorizationToken: () async => 'synthetic-token',
+        client: MockClient(
+          (_) async => http.Response('{"status":"PASS"}', 200),
+        ),
+      );
+      addTearDown(api.close);
+      for (final size in [
+        const Size(390, 640),
+        const Size(900, 700),
+        const Size(1440, 900),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = size.width == 390 ? 1.4 : 1;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: FormBuilderPage(
+                api: api,
+                ar: false,
+                initial: {
+                  'id': '11111111-1111-4111-8111-111111111111',
+                  'language': 'both',
+                  'title_en': 'Synthetic form',
+                  'title_ar': 'نموذج اصطناعي',
+                  'questions': questions,
+                  'sections': const <Object>[],
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Builder overflow at $size',
+        );
+        if (size.width == 390) {
+          final firstQuestion = find.text('Synthetic question 000');
+          await tester.tap(firstQuestion);
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Compact editor overflow',
+          );
+        }
+        final previewToggle = find.byTooltip('Preview form');
+        if (previewToggle.evaluate().isNotEmpty) {
+          await tester.tap(previewToggle);
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Preview overflow at $size',
+          );
+        }
+      }
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    },
+  );
+}

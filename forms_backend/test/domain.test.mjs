@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FormService, HttpError, id, validateAnswers, validateForm } from '../src/domain.mjs';
+import { FormService, HttpError, decodeFormImage, id, validateAnswers, validateForm } from '../src/domain.mjs';
 
 class MemoryStore {
   constructor() { this.drafts = new Map(); this.versions = new Map(); this.requests = new Map(); this.submissions = []; this.uploads = []; }
@@ -10,6 +10,8 @@ class MemoryStore {
   async publish(pub) { for (const [key, value] of this.versions) if (value.form_id === pub.form_id) this.versions.set(key, { ...value, active: false }); this.versions.set(pub.version_id, structuredClone(pub)); }
   async getVersion(formId, versionId) { const row = this.versions.get(versionId); return row?.form_id === formId ? row : null; }
   async getPublication(formId) { return [...this.versions.values()].reverse().find(x => x.form_id === formId && x.active) ?? null; }
+  async listVersions(formId) { return [...this.versions.values()].filter(x => x.form_id === formId).reverse(); }
+  async setPublicationActive(formId, active) { const items=[...this.versions.entries()].filter(([, value])=>value.form_id===formId),selected=active?items.at(-1):items.find(([, value])=>value.active); if(!selected)return null; for(const [key,value] of items)this.versions.set(key,{...value,active:active&&key===selected[0]}); return this.versions.get(selected[0]); }
   async findRequest(key) { return this.requests.get(key) ?? null; }
   async reserveRequest(key, value) { if (!this.requests.has(key)) this.requests.set(key, structuredClone(value)); }
   async updatePendingRequest(key, value) { if (this.requests.get(key)?.state !== 'pending') throw new Error('not pending'); this.requests.set(key, structuredClone(value)); }
@@ -25,6 +27,41 @@ test('validates condition visibility and keeps hidden answers out', () => { cons
 test('creates independent forms and preserves immutable published versions', async () => { const store = new MemoryStore(), service = new FormService(store), a = form('A'), b = form('B'); await service.saveDraft(a, 'owner'); await service.saveDraft(b, 'owner'); const pubA = await service.publish(a.id, true, 'owner'), pubB = await service.publish(b.id, true, 'owner'); assert.notEqual(pubA.version_id, pubB.version_id); const edited = structuredClone(a); edited.title_en = 'A changed'; await service.saveDraft(edited, 'owner'); const pubA2 = await service.publish(a.id, true, 'owner'); assert.equal((await store.getVersion(a.id, pubA.version_id)).form.title_en, 'A'); assert.equal((await store.getVersion(a.id, pubA2.version_id)).form.title_en, 'A changed'); assert.equal((await store.getPublication(b.id)).form.title_en, 'B'); });
 test('resubmission returns the same reference and rejects request key reuse', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); f.questions = [f.questions[0]]; await service.saveDraft(f, 'owner'); const pub = await service.publish(f.id, true, 'owner'), payload = { request_key: id(), language: 'en', answers: { [f.questions[0].id]: f.questions[0].options[0].id } }; const first = await service.submit(f.id, pub.version_id, payload), again = await service.submit(f.id, pub.version_id, payload); assert.equal(first.reference, again.reference); assert.equal(store.submissions.length, 1); await assert.rejects(service.submit(f.id, pub.version_id, { ...payload, answers: {} }), e => e.code === 'REQUEST_KEY_CONFLICT'); });
 test('copies a form with fresh stable question and option IDs', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); await service.saveDraft(f, 'owner'); const copy = await service.copyForm(f.id, 'owner'); assert.notEqual(copy.id, f.id); assert.notEqual(copy.questions[0].id, f.questions[0].id); assert.notEqual(copy.questions[0].options[0].id, f.questions[0].options[0].id); });
+test('incomplete drafts save, while publishing still requires complete labels', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Draft');
+  f.questions = [{ id: id(), type: 'text', label_en: '', label_ar: '', required: true }];
+  await assert.doesNotReject(service.saveDraft(f, 'owner'));
+  await assert.rejects(service.publish(f.id, true, 'owner'), e => e.code === 'INVALID_QUESTION');
+});
+test('pause and resume preserve the published version despite unpublished edits', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Stable publication');
+  f.questions = [f.questions[0]];
+  await service.saveDraft(f, 'owner');
+  const published = await service.publish(f.id, true, 'owner');
+  const draft = structuredClone(f); draft.title_en = 'Unpublished title'; await service.saveDraft(draft, 'owner');
+  await service.setActive(f.id, false, 'owner');
+  assert.equal(await store.getPublication(f.id), null);
+  assert.equal(store.versions.size, 1);
+  assert.equal(store.versions.get(published.version_id).form.title_en, 'Stable publication');
+  const resumed = await service.setActive(f.id, true, 'owner');
+  assert.equal(resumed.version_id, published.version_id);
+  assert.equal(resumed.form.title_en, 'Stable publication');
+  assert.equal(store.versions.size, 1);
+});
+test('soft deleting and restoring a form preserves its versions and submissions', async () => {
+  const store = new MemoryStore(), service = new FormService(store), f = form('Preserved'); f.questions=[f.questions[0]];
+  await service.saveDraft(f, 'owner'); const pub = await service.publish(f.id, true, 'owner');
+  const submission = { id: id(), form_id: f.id, version_id: pub.version_id }; store.submissions.push(submission);
+  await service.deleteForm(f.id, 'owner');
+  assert.equal((await store.getDraft(f.id)).deleted, true);
+  assert.equal(await store.getPublication(f.id), null);
+  assert.equal(store.versions.size, 1); assert.equal(store.submissions[0].id, submission.id);
+  await assert.rejects(service.getPublic(f.id), e => e.code === 'FORM_NOT_FOUND');
+  await service.restoreDeleted(f.id, 'owner');
+  assert.equal((await store.getDraft(f.id)).deleted, false);
+  assert.equal(await store.getPublication(f.id), null);
+  assert.equal(store.submissions.length, 1);
+});
 test('rejects a fake PDF and answers with unknown question IDs', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); f.questions = [{ id: id(), type: 'attachment', label_en: 'CV', label_ar: 'سيرة', required: true }]; await service.saveDraft(f, 'owner'); const pub = await service.publish(f.id, true, 'owner'); await assert.rejects(service.submit(f.id, pub.version_id, { request_key: id(), language: 'ar', answers: { [f.questions[0].id]: { id: id() } }, files: [{ id: id(), question_id: f.questions[0].id, name: 'cv.pdf', mime: 'application/pdf', data: Buffer.from('not pdf').toString('base64') }] }), e => e.code === 'FILE_CONTENT_MISMATCH'); await assert.rejects(service.submit(f.id, pub.version_id, { request_key: id(), language: 'ar', answers: { [id()]: 'bad' } }), e => e.code === 'UNKNOWN_ANSWER'); });
 test('simultaneous identical submissions serialize and deduplicate', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); f.questions = [f.questions[0]]; await service.saveDraft(f, 'owner'); const pub = await service.publish(f.id, true, 'owner'), payload = { request_key: id(), language: 'ar', answers: { [f.questions[0].id]: f.questions[0].options[0].id } }; const results = await Promise.all([service.submit(f.id, pub.version_id, payload), service.submit(f.id, pub.version_id, payload)]); assert.equal(results[0].reference, results[1].reference); assert.equal(store.submissions.length, 1); });
 test('stores the versioned form snapshot and maps attachment answers to Drive file IDs', async () => {
@@ -67,6 +104,14 @@ test('image URLs must use HTTPS and cannot include embedded credentials', () => 
   f.image_url = 'https://example.com/header.png';
   f.questions[0].image_url = 'https://user:pass@example.com/question.png';
   assert.throws(() => validateForm(f), e => e.code === 'INVALID_QUESTION');
+});
+test('device form images validate signature, extension, and size before storage', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const file = { id: id(), name: 'logo.png', mime: 'image/png', data: png.toString('base64') };
+  assert.deepEqual(decodeFormImage(file).bytes, png);
+  assert.throws(() => decodeFormImage({ ...file, mime: 'image/jpeg' }), e => e.code === 'UNSUPPORTED_IMAGE');
+  assert.throws(() => decodeFormImage({ ...file, data: Buffer.from('not an image').toString('base64') }), e => e.code === 'IMAGE_CONTENT_MISMATCH');
+  assert.throws(() => decodeFormImage({ ...file, data: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') }), e => e.code === 'INVALID_IMAGE_SIZE');
 });
 test('section routes skip unanswered required pages and only route forward', () => {
   const f = form('Sections'), first = id(), middle = id(), final = id(), answer = f.questions[0].options[0].id;

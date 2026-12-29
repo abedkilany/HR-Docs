@@ -13,11 +13,11 @@ export const id = () => randomUUID();
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export class HttpError extends Error { constructor(status, code) { super(code); this.status = status; this.code = code; } }
 
-export function validateQuestion(q, language = 'both') {
+export function validateQuestion(q, language = 'both', { strict = false } = {}) {
   if (!q || typeof q !== 'object' || !UUID.test(q.id ?? '') || !QUESTION_TYPES.has(q.type) ||
-      !text(q.label_en ?? '', 240) || (language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
+      !text(q.label_en ?? '', 240) || (strict && language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (strict && language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
   if (['choice', 'multi_choice', 'select', 'yes_no'].includes(q.type)) {
-    if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
+    if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (strict && language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (strict && language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
   } else if (q.options != null && (!Array.isArray(q.options) || q.options.length)) throw new HttpError(400, 'UNEXPECTED_OPTIONS');
   if (['number', 'rating'].includes(q.type)) {
     const min = q.min ?? (q.type === 'rating' ? 1 : null), max = q.max ?? (q.type === 'rating' ? 5 : null);
@@ -29,13 +29,14 @@ export function validateQuestion(q, language = 'both') {
   if (q.field_key != null && !FIELD_KEYS.has(q.field_key)) throw new HttpError(400, 'INVALID_FIELD_KEY');
   return q;
 }
-export function validateForm(form) {
-  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || !safeImageUrl(form.image_url) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 100 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
+export function validateForm(form, { strict = false } = {}) {
+  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (strict && form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (strict && form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || !safeImageUrl(form.image_url) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 100 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
   const sections = new Set();
-  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240) || !text(section.description_en ?? '', 2000) || !text(section.description_ar ?? '', 2000) || !safeImageUrl(section.image_url)) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
+  if (form.branding != null && (!form.branding || typeof form.branding !== 'object' || Array.isArray(form.branding) || !safeImageUrl(form.branding.logo_url) || (form.branding.primary_color != null && !/^#[0-9a-f]{6}$/i.test(form.branding.primary_color)) || (form.branding.background_color != null && !/^#[0-9a-f]{6}$/i.test(form.branding.background_color)) || (form.branding.font_family != null && !['default', 'Arial', 'Georgia', 'Segoe UI'].includes(form.branding.font_family)))) throw new HttpError(400, 'INVALID_BRANDING');
+  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240) || (strict && form.language !== 'ar' && !section.title_en?.trim()) || (strict && form.language !== 'en' && !section.title_ar?.trim()) || !text(section.description_en ?? '', 2000) || !text(section.description_ar ?? '', 2000) || !safeImageUrl(section.image_url)) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
   const ids = new Set(), optionIds = new Set(), fieldKeys = new Set();
   for (const q of form.questions) {
-    validateQuestion(q, form.language ?? 'both');
+    validateQuestion(q, form.language ?? 'both', { strict });
     if (q.section_id != null && !sections.has(q.section_id)) throw new HttpError(400, 'UNKNOWN_SECTION');
     if (ids.has(q.id)) throw new HttpError(400, 'DUPLICATE_QUESTION_ID'); ids.add(q.id);
     for (const option of q.options ?? []) { if (optionIds.has(option.id)) throw new HttpError(400, 'DUPLICATE_OPTION_ID'); optionIds.add(option.id); }
@@ -121,26 +122,76 @@ export function decodeUpload(file) {
   return { id: file.id, question_id: file.question_id, name: file.name, mime: file.mime, bytes };
 }
 
+export function decodeFormImage(file) {
+  if (!file || typeof file !== 'object' || !UUID.test(file.id ?? '') || !text(file.name, 180) || !text(file.mime, 80) || typeof file.data !== 'string') throw new HttpError(400, 'INVALID_IMAGE');
+  const allowed = new Map([['image/png', '.png'], ['image/jpeg', null], ['image/webp', '.webp']]);
+  const ext = file.name.toLowerCase();
+  if (!allowed.has(file.mime) || (file.mime === 'image/png' && !ext.endsWith('.png')) || (file.mime === 'image/jpeg' && !/\.(?:jpg|jpeg)$/.test(ext)) || (file.mime === 'image/webp' && !ext.endsWith('.webp'))) throw new HttpError(415, 'UNSUPPORTED_IMAGE');
+  const bytes = Buffer.from(file.data, 'base64');
+  if (!bytes.length || bytes.length > 5 * 1024 * 1024 || bytes.toString('base64') !== file.data) throw new HttpError(413, 'INVALID_IMAGE_SIZE');
+  const valid = file.mime === 'image/png'
+    ? bytes.subarray(0, 8).equals(Buffer.from('\x89PNG\r\n\x1a\n', 'binary'))
+    : file.mime === 'image/jpeg'
+      ? bytes.subarray(0, 3).equals(Buffer.from('\xff\xd8\xff', 'binary'))
+      : bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (!valid) throw new HttpError(415, 'IMAGE_CONTENT_MISMATCH');
+  return { id: file.id, name: file.name, mime: file.mime, bytes };
+}
+
 export class FormService {
   constructor(store, { requestCoordinator = null, afterUpload = null } = {}) { this.store = store; this.requestCoordinator = requestCoordinator; this.afterUpload = afterUpload; this.submitLock = Promise.resolve(); }
   serial(work) { const run = this.submitLock.then(work, work); this.submitLock = run.catch(() => {}); return run; }
   async list() { return this.store.listForms(); }
+  async uploadFormAsset(raw) { return this.store.uploadFormAsset(decodeFormImage(raw)); }
+  async readFormAsset(assetId) { if (!/^[-\w]{10,200}$/.test(assetId ?? '')) throw new HttpError(404, 'ASSET_NOT_FOUND'); return this.store.readFormAsset(assetId); }
   async versions(formId) { return this.store.listVersions(formId); }
-  async getPublic(formId) { const publication = await this.store.getPublication(formId); if (!publication?.active) throw new HttpError(404, 'FORM_NOT_FOUND'); const expiry = Date.parse(publication.form.expires_at ?? ''); if (Number.isFinite(expiry) && expiry <= Date.now()) throw new HttpError(410, 'FORM_CLOSED'); return publication; }
-  async saveDraft(form, actor) { validateForm(form); const current = await this.store.getDraft(form.id), at = new Date().toISOString(); const next = { ...form, created_at: current?.created_at ?? form.created_at ?? at, updated_at: at, updated_by: actor }; await this.store.saveDraft(next); return next; }
+  async getPublic(formId) { const draft = await this.store.getDraft(formId); if (draft?.archived || draft?.deleted) throw new HttpError(404, 'FORM_NOT_FOUND'); const publication = await this.store.getPublication(formId); if (!publication?.active) throw new HttpError(404, 'FORM_NOT_FOUND'); const expiry = Date.parse(publication.form.expires_at ?? ''); if (Number.isFinite(expiry) && expiry <= Date.now()) throw new HttpError(410, 'FORM_CLOSED'); return publication; }
+  async saveDraft(form, actor) { validateForm(form); const current = await this.store.getDraft(form.id); if (current?.deleted) throw new HttpError(404, 'FORM_NOT_FOUND'); const at = new Date().toISOString(); const next = { ...form, created_at: current?.created_at ?? form.created_at ?? at, updated_at: at, updated_by: actor }; await this.store.saveDraft(next); return next; }
   async copyForm(formId, actor) {
     const source = await this.store.getDraft(formId); if (!source) throw new HttpError(404, 'FORM_NOT_FOUND');
     const copy = structuredClone(source), questionIds = new Map(copy.questions.map(q => [q.id, id()])), optionIds = new Map(copy.questions.flatMap(q => (q.options ?? []).map(o => [o.id, id()]))), sectionIds = new Map((copy.sections ?? []).map(section => [section.id, id()]));
     copy.id = id(); copy.title_en = copy.title_en ? `${copy.title_en} (Copy)` : ''; copy.title_ar = copy.title_ar ? `${copy.title_ar} (نسخة)` : '';
     copy.sections = (copy.sections ?? []).map(section => ({ ...section, id: sectionIds.get(section.id), ...(section.transitions ? { transitions: section.transitions.map(rule => ({ ...rule, question_id: questionIds.get(rule.question_id), equals: optionIds.get(rule.equals) ?? rule.equals, target_section_id: sectionIds.get(rule.target_section_id) })) } : {}) }));
     copy.questions = copy.questions.map(q => ({ ...q, id: questionIds.get(q.id), ...(q.section_id ? { section_id: sectionIds.get(q.section_id) } : {}), options: q.options?.map(o => ({ ...o, id: optionIds.get(o.id) })), ...(q.condition ? { condition: { ...q.condition, question_id: questionIds.get(q.condition.question_id), equals: optionIds.get(q.condition.equals) ?? q.condition.equals } } : {}), ...(q.conditions ? { conditions: q.conditions.map(rule => ({ ...rule, question_id: questionIds.get(rule.question_id), equals: optionIds.get(rule.equals) ?? rule.equals })) } : {}) }));
-    copy.updated_by = actor; delete copy.archived; delete copy.archived_at; await this.store.saveDraft(copy); return copy;
+    for (const q of copy.questions) if (q.field_key && q.field_key !== 'custom') q.field_key = 'custom';
+    copy.updated_by = actor; delete copy.archived; delete copy.archived_at; delete copy.deleted; delete copy.deleted_at; await this.store.saveDraft(copy); return copy;
   }
-  publish(formId, active, actor) { return this.serial(async () => { const draft = await this.store.getDraft(formId); if (!draft || draft.archived) throw new HttpError(404, 'FORM_NOT_FOUND'); validateForm(draft); const version = id(); const publication = { form_id: formId, version_id: version, active: !!active, form: structuredClone(draft), published_at: new Date().toISOString(), published_by: actor }; await this.store.publish(publication); return publication; }); }
+  publish(formId, active, actor) {
+    if (!active) return this.setActive(formId, false, actor);
+    return this.serial(async () => {
+      const draft = await this.store.getDraft(formId);
+      if (!draft || draft.archived || draft.deleted) throw new HttpError(404, 'FORM_NOT_FOUND');
+      validateForm(draft, { strict: true });
+      const publication = { form_id: formId, version_id: id(), active: true, form: structuredClone(draft), published_at: new Date().toISOString(), published_by: actor };
+      await this.store.publish(publication);
+      return publication;
+    });
+  }
+  async setActive(formId, active, actor) {
+    return this.serial(async () => {
+      const draft = await this.store.getDraft(formId);
+      if (!draft || draft.archived || draft.deleted) throw new HttpError(404, 'FORM_NOT_FOUND');
+      if (!active) {
+        const current = await this.store.getPublication(formId);
+        if (!current?.active) return current;
+        return this.store.setPublicationActive(formId, false, actor);
+      }
+      const current = await this.store.getPublication(formId);
+      if (current?.active) return current;
+      const versions = await this.store.listVersions(formId);
+      if (!versions.length) {
+        validateForm(draft, { strict: true });
+        const publication = { form_id: formId, version_id: id(), active: true, form: structuredClone(draft), published_at: new Date().toISOString(), published_by: actor };
+        await this.store.publish(publication);
+        return publication;
+      }
+      return this.store.setPublicationActive(formId, true, actor);
+    });
+  }
   async archive(formId, actor) {
     const draft = await this.store.getDraft(formId); if (!draft) throw new HttpError(404, 'FORM_NOT_FOUND');
     const current = await this.store.getPublication(formId);
-    if (current?.active) await this.store.publish({ ...current, version_id: id(), active: false, published_at: new Date().toISOString(), published_by: actor });
+    if (current?.active) await this.store.setPublicationActive(formId, false, actor);
     const next = { ...draft, archived: true, archived_at: new Date().toISOString(), updated_at: new Date().toISOString(), updated_by: actor };
     await this.store.saveDraft(next); return next;
   }
@@ -148,6 +199,26 @@ export class FormService {
     const draft = await this.store.getDraft(formId); if (!draft) throw new HttpError(404, 'FORM_NOT_FOUND');
     const next = { ...draft, archived: false, restored_at: new Date().toISOString(), updated_at: new Date().toISOString(), updated_by: actor };
     delete next.archived_at; await this.store.saveDraft(next); return next;
+  }
+  async deleteForm(formId, actor) {
+    return this.serial(async () => {
+      const draft = await this.store.getDraft(formId);
+      if (!draft) throw new HttpError(404, 'FORM_NOT_FOUND');
+      if (draft.deleted) return draft;
+      if ((await this.store.getPublication(formId))?.active) await this.store.setPublicationActive(formId, false, actor);
+      const at = new Date().toISOString(), next = { ...draft, deleted: true, deleted_at: at, updated_at: at, updated_by: actor };
+      await this.store.saveDraft(next);
+      return next;
+    });
+  }
+  async restoreDeleted(formId, actor) {
+    const draft = await this.store.getDraft(formId);
+    if (!draft) throw new HttpError(404, 'FORM_NOT_FOUND');
+    if (!draft.deleted) return draft;
+    const at = new Date().toISOString(), next = { ...draft, deleted: false, restored_at: at, updated_at: at, updated_by: actor };
+    delete next.deleted_at;
+    await this.store.saveDraft(next);
+    return next;
   }
   submit(formId, versionId, payload) {
     if (!this.requestCoordinator) return this.serial(() => this.submitOnce(formId, versionId, payload));
