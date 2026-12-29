@@ -37,7 +37,13 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 
 - Commit `3e0e265` adds permanent deletion from the Deleted tab. It clears the matching form and version rows from the Forms database after the form is soft-deleted and inactive. Submission rows, their embedded form snapshots, answers, request receipts, and Drive attachments are preserved.
 - Archive, soft-delete, restore, and permanent-delete actions refresh only the forms list. Automatic insertion of incoming applications continues asynchronously and no longer blocks these actions.
-- Production Worker and Web were deployed under version `bc96be6a-01e3-435c-8626-47ae01827173`. The production root returned HTTP 200 and the public forms API returned `PASS`; it reported zero currently active public forms at verification time.
+- Production Worker and Web were deployed under version `e86c02cc-3830-49c8-9e3c-7c3f305a8f47`. The production root returned HTTP 200 and the public forms API returned `PASS` with one active form at the latest verification.
 - Unauthenticated probes for archive, delete, and permanent-delete routes returned `401 not_connected`. These verified route recognition without mutating a form. No authenticated deletion or archive operation was executed.
 - Flutter analysis passed and the production Web build completed. Browser tests were deferred for this deployment. Windows Debug received the Forms administration update through Hot Reload.
 - No live application submission was created. Confirm active form publication state in the HR application if the public catalogue is expected to contain active forms.
+
+## Follow-up: Google Sheets rate limits
+
+- Commit `1a4d1b8` coalesces closely spaced applicant saves, honors Google `Retry-After`, retries transient Sheets `429` responses with exponential backoff, and schedules background recovery while preserving pending writes.
+- Windows Debug received the native sync changes via Hot Reload. Flutter analysis passed; the production Web build completed and was deployed with Worker version `e86c02cc-3830-49c8-9e3c-7c3f305a8f47`.
+- The site returned HTTP 200 and the public forms API returned `PASS`. No applicant write or production form mutation was used to verify rate-limit handling; browser tests were deferred.
