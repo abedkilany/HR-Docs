@@ -881,6 +881,26 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                 width: 145,
                                 child: DropdownButtonFormField<String>(
                                   isExpanded: true,
+                                  items: [
+                                    for (final value in switch (statusKey(f)) {
+                                      'draft' => const ['draft', 'published'],
+                                      'published' => const [
+                                        'published',
+                                        'stopped',
+                                      ],
+                                      _ => const ['stopped', 'published'],
+                                    })
+                                      DropdownMenuItem(
+                                        value: value,
+                                        child: Text(
+                                          value == 'draft'
+                                              ? t('Draft', 'مسودة')
+                                              : value == 'published'
+                                              ? t('Published', 'منشور')
+                                              : t('Stopped', 'متوقف'),
+                                        ),
+                                      ),
+                                  ],
                                   key: ValueKey(
                                     'status-${f['form_id']}-${statusKey(f)}',
                                   ),
@@ -891,32 +911,22 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                                       'حالة الاستقبال',
                                     ),
                                   ),
-                                  items: [
-                                    DropdownMenuItem(
-                                      value: 'draft',
-                                      child: Text(t('Draft', 'مسودة')),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'published',
-                                      child: Text(t('Published', 'منشور')),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'stopped',
-                                      child: Text(t('Stopped', 'متوقف')),
-                                    ),
-                                  ],
                                   onChanged: busy
                                       ? null
                                       : (value) {
-                                          if (value == 'published' &&
-                                              statusKey(f) != 'published')
-                                            setFormActive(f, true);
-                                          if (value == 'stopped' &&
-                                              statusKey(f) != 'stopped')
+                                          final current = statusKey(f);
+                                          if (value == null || value == current)
+                                            return;
+                                          if (value == 'published') {
+                                            if (current == 'draft') {
+                                              publish(f, true);
+                                            } else {
+                                              setFormActive(f, true);
+                                            }
+                                          } else if (value == 'stopped' &&
+                                              current == 'published') {
                                             setFormActive(f, false);
-                                          if (value == 'published' &&
-                                              statusKey(f) == 'published')
-                                            publish(f, true);
+                                          }
                                         },
                                 ),
                               ),
