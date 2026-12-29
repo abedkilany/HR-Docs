@@ -1077,7 +1077,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                     TextFormField(
                       initialValue: s(options[i]['en']),
                       decoration: InputDecoration(
-                        labelText: t('Option label', 'عنوان الخيار'),
+                        labelText: t(
+                          'Option label in English',
+                          'عنوان الخيار بالإنجليزية',
+                        ),
                       ),
                       onChanged: (v) {
                         options[i]['en'] = v;
@@ -1158,7 +1161,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
           TextFormField(
             initialValue: s(q['label_en']),
             decoration: InputDecoration(
-              labelText: t('Question title', 'عنوان السؤال'),
+              labelText: t(
+                'Question title in English',
+                'عنوان السؤال بالإنجليزية',
+              ),
             ),
             onChanged: (v) => setField(q, 'label_en', v),
           ),
@@ -1175,7 +1181,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
           initialValue: s(q['description']),
           maxLines: 2,
           decoration: InputDecoration(
-            labelText: t('Description or instructions', 'الوصف أو التعليمات'),
+            labelText: t(
+              'Description or instructions in English',
+              'الوصف أو التعليمات بالإنجليزية',
+            ),
           ),
           onChanged: (v) => setField(q, 'description', v),
         ),
@@ -2088,7 +2097,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                 children: [
                                   if (draft['language'] != 'ar')
                                     field(
-                                      t('Form title', 'عنوان النموذج'),
+                                      t(
+                                        'Form title in English',
+                                        'عنوان النموذج بالإنجليزية',
+                                      ),
                                       titleEn,
                                       onChanged: (v) => draft['title_en'] = v,
                                     ),
@@ -2108,7 +2120,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                   ),
                                   if (draft['language'] != 'ar')
                                     field(
-                                      t('Introduction', 'مقدمة'),
+                                      t(
+                                        'Introduction in English',
+                                        'المقدمة بالإنجليزية',
+                                      ),
                                       descriptionEn,
                                       lines: 2,
                                       onChanged: (v) =>
@@ -2127,7 +2142,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                     ),
                                   if (draft['language'] != 'ar')
                                     field(
-                                      t('Privacy notice', 'إشعار الخصوصية'),
+                                      t(
+                                        'Privacy notice in English',
+                                        'إشعار الخصوصية بالإنجليزية',
+                                      ),
                                       privacyEn,
                                       lines: 3,
                                       onChanged: (v) => draft['privacy_en'] = v,
@@ -2401,8 +2419,8 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                         ),
                                         decoration: InputDecoration(
                                           labelText: t(
-                                            'Section title',
-                                            'عنوان القسم',
+                                            'Section title in English',
+                                            'عنوان القسم بالإنجليزية',
                                           ),
                                         ),
                                         onChanged: (v) {
@@ -2433,8 +2451,8 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                                         ),
                                         decoration: InputDecoration(
                                           labelText: t(
-                                            'Instructions',
-                                            'التعليمات',
+                                            'Instructions in English',
+                                            'التعليمات بالإنجليزية',
                                           ),
                                         ),
                                         onChanged: (v) {
