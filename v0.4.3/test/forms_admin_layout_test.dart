@@ -121,11 +121,12 @@ void main() {
         80,
         (index) => {
           'id': '00000000-0000-4000-8000-${index.toString().padLeft(12, '0')}',
-          'type': 'text',
+          'type': index == 1 ? 'choice' : 'text',
           'label_en': 'Synthetic question ${index.toString().padLeft(3, '0')}',
           'label_ar': 'سؤال اصطناعي $index',
-          'required': true,
+          'required': index == 0 ? null : true,
           'field_key': 'custom',
+          if (index == 1) 'options': <Object>[],
         },
       );
       final savedForms = <Map<String, dynamic>>[];
@@ -192,10 +193,10 @@ void main() {
           await tester.pump(const Duration(seconds: 1));
           await tester.pumpAndSettle();
           expect(savedForms, isNotEmpty);
-          expect(
-            (savedForms.last['form'] as Map).containsKey('image_url'),
-            isFalse,
-          );
+          final savedForm = savedForms.last['form'] as Map;
+          expect(savedForm.containsKey('image_url'), isFalse);
+          expect((savedForm['questions'] as List)[0]['required'], isTrue);
+          expect((savedForm['questions'] as List)[1]['options'], isEmpty);
           expect(
             tester.takeException(),
             isNull,

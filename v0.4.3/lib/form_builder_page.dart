@@ -75,6 +75,50 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     }
   }
 
+  void normalizeQuestionDrafts(Record value) {
+    final items = value['questions'];
+    if (items is! List) return;
+    for (final item in items) {
+      if (item is! Map) continue;
+      final question = item.cast<String, dynamic>();
+      for (final key in ['label_en', 'label_ar', 'description']) {
+        question[key] = s(question[key]);
+      }
+      if (question['required'] is! bool) question['required'] = true;
+      if ([
+            'choice',
+            'multi_choice',
+            'select',
+            'yes_no',
+          ].contains(question['type']) &&
+          question['options'] == null) {
+        question['options'] = <Record>[];
+      }
+    }
+  }
+
+  String friendlySaveError(Object value) {
+    final raw = s(
+      value,
+    ).replaceFirst(RegExp(r'^(Bad state|Exception):\s*'), '');
+    final code = raw.split(':').first;
+    return switch (code) {
+      'INVALID_QUESTION' => t(
+        'A question has invalid data. Check its type, title, and required setting.',
+        'يوجد سؤال ببيانات غير صالحة. تحقق من نوعه وعنوانه وحالة الإلزام.',
+      ),
+      'INVALID_OPTIONS' => t(
+        'One or more answer options need attention. Add valid options before publishing.',
+        'تحتاج خيارات أحد الأسئلة إلى مراجعة. أضف خيارات صالحة قبل النشر.',
+      ),
+      'INVALID_FORM' => t(
+        'A form setting is invalid. Check the form language and image links.',
+        'يوجد إعداد غير صالح في النموذج. تحقق من اللغة وروابط الصور.',
+      ),
+      _ => raw,
+    };
+  }
+
   String t(String en, String ar) => this.ar ? ar : en;
   List<Record> get questions => (draft['questions'] as List).cast<Record>();
   List<Record> get sections =>
@@ -203,13 +247,14 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       draft['privacy_en'] = privacyEn.text.trim();
       draft['privacy_ar'] = privacyAr.text.trim();
       final outgoing = copyRecord(draft);
+      normalizeQuestionDrafts(outgoing);
       removeInvalidImageUrls(outgoing);
       await widget.api.post('staff/forms', {'form': outgoing});
       if (mounted && revision == currentRevision) setState(() => saved = true);
     } catch (e) {
       if (mounted)
         setState(() {
-          error = s(e);
+          error = friendlySaveError(e);
           saved = false;
         });
     } finally {
@@ -297,7 +342,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
           ),
         );
     } catch (e) {
-      if (mounted) setState(() => error = s(e));
+      if (mounted) setState(() => error = friendlySaveError(e));
     } finally {
       if (mounted) setState(() => publishing = false);
     }

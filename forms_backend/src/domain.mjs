@@ -17,7 +17,11 @@ export function validateQuestion(q, language = 'both', { strict = false } = {}) 
   if (!q || typeof q !== 'object' || !UUID.test(q.id ?? '') || !QUESTION_TYPES.has(q.type) ||
       !text(q.label_en ?? '', 240) || (strict && language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (strict && language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
   if (['choice', 'multi_choice', 'select', 'yes_no'].includes(q.type)) {
-    if (!Array.isArray(q.options) || q.options.length < 1 || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (strict && language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (strict && language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
+    if (!Array.isArray(q.options)) {
+      if (strict) throw new HttpError(400, 'INVALID_OPTIONS');
+      q.options = [];
+    }
+    if ((strict && q.options.length < 1) || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (strict && language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (strict && language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
   } else if (q.options != null && (!Array.isArray(q.options) || q.options.length)) throw new HttpError(400, 'UNEXPECTED_OPTIONS');
   if (['number', 'rating'].includes(q.type)) {
     const min = q.min ?? (q.type === 'rating' ? 1 : null), max = q.max ?? (q.type === 'rating' ? 5 : null);

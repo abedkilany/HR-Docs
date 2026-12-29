@@ -29,9 +29,17 @@ test('resubmission returns the same reference and rejects request key reuse', as
 test('copies a form with fresh stable question and option IDs', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); await service.saveDraft(f, 'owner'); const copy = await service.copyForm(f.id, 'owner'); assert.notEqual(copy.id, f.id); assert.notEqual(copy.questions[0].id, f.questions[0].id); assert.notEqual(copy.questions[0].options[0].id, f.questions[0].options[0].id); });
 test('incomplete drafts save, while publishing still requires complete labels', async () => {
   const store = new MemoryStore(), service = new FormService(store), f = form('Draft');
-  f.questions = [{ id: id(), type: 'text', label_en: '', label_ar: '', required: true }];
+  f.questions = [
+    { id: id(), type: 'text', label_en: '', label_ar: '', required: true },
+    { id: id(), type: 'choice', label_en: '', label_ar: '', required: true, options: [] },
+  ];
   await assert.doesNotReject(service.saveDraft(f, 'owner'));
   await assert.rejects(service.publish(f.id, true, 'owner'), e => e.code === 'INVALID_QUESTION');
+  const noOptions = form('Choice draft');
+  noOptions.language = 'en';
+  noOptions.questions = [{ id: id(), type: 'choice', label_en: 'Choice', label_ar: '', required: true, options: [] }];
+  await assert.doesNotReject(service.saveDraft(noOptions, 'owner'));
+  await assert.rejects(service.publish(noOptions.id, true, 'owner'), e => e.code === 'INVALID_OPTIONS');
 });
 test('pause and resume preserve the published version despite unpublished edits', async () => {
   const store = new MemoryStore(), service = new FormService(store), f = form('Stable publication');
