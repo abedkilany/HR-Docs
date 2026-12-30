@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'dart:ui' as ui;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:url_launcher/url_launcher.dart';
@@ -286,28 +288,9 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
               label: Text(t('Email', 'البريد')),
             ),
             TextButton.icon(
-              onPressed: () async {
-                try {
-                  final data = await QrPainter(
-                    data: link.toString(),
-                    version: QrVersions.auto,
-                    errorCorrectionLevel: QrErrorCorrectLevel.M,
-                  ).toImageData(900, format: ui.ImageByteFormat.png);
-                  if (data != null)
-                    await saveBytes(
-                      'recruitment-form-qr.png',
-                      data.buffer.asUint8List(),
-                      mimeType: 'image/png',
-                    );
-                } catch (e) {
-                  if (c.mounted)
-                    ScaffoldMessenger.of(
-                      c,
-                    ).showSnackBar(SnackBar(content: Text(s(e))));
-                }
-              },
+              onPressed: () => _downloadFormPoster(f, link),
               icon: const Icon(Icons.download_outlined),
-              label: Text(t('Download PNG', 'تنزيل PNG')),
+              label: Text(t('Download PDF', 'تنزيل PDF')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(c),
@@ -317,6 +300,251 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _downloadFormPoster(Record f, Uri link) async {
+    try {
+      final qr = await QrPainter(
+        data: link.toString(),
+        version: QrVersions.auto,
+        errorCorrectionLevel: QrErrorCorrectLevel.M,
+      ).toImageData(900, format: ui.ImageByteFormat.png);
+      if (qr == null) throw StateError('Could not generate the QR code.');
+      final arabic = pw.Font.ttf(
+        await rootBundle.load('assets/fonts/recruitment_arabic.ttf'),
+      );
+      final logo = pw.MemoryImage(
+        (await rootBundle.load('assets/logo.png')).buffer.asUint8List(),
+      );
+      final qrImage = pw.MemoryImage(qr.buffer.asUint8List());
+      final titleEn = s(f['form']?['title_en']).trim();
+      final titleAr = s(f['form']?['title_ar']).trim();
+      final document = pw.Document();
+      const red = PdfColor.fromInt(0xffd91b24);
+      const pale = PdfColor.fromInt(0xfffff4f4);
+      const gold = PdfColor.fromInt(0xfff0bd12);
+      final theme = pw.ThemeData.withFont(base: arabic, bold: arabic);
+
+      document.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          theme: theme,
+          build: (_) => pw.Padding(
+            padding: const pw.EdgeInsets.fromLTRB(42, 42, 42, 32),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+              children: [
+                pw.SizedBox(
+                  height: 72,
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [
+                      pw.Row(
+                        children: [
+                          pw.Container(
+                            width: 4,
+                            height: 47,
+                            decoration: pw.BoxDecoration(
+                              color: gold,
+                              borderRadius: pw.BorderRadius.circular(3),
+                            ),
+                          ),
+                          pw.SizedBox(width: 12),
+                          pw.Column(
+                            mainAxisAlignment: pw.MainAxisAlignment.center,
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: [
+                              pw.Text(
+                                'فرص عمل',
+                                textDirection: pw.TextDirection.rtl,
+                                style: const pw.TextStyle(
+                                  color: red,
+                                  fontSize: 15,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
+                              pw.Text(
+                                'C A R E E R S',
+                                style: const pw.TextStyle(
+                                  fontSize: 8,
+                                  color: PdfColors.grey700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      pw.Image(logo, width: 156, fit: pw.BoxFit.contain),
+                    ],
+                  ),
+                ),
+                pw.Container(
+                  height: .6,
+                  color: const PdfColor.fromInt(0xffe5e5e5),
+                ),
+                pw.SizedBox(height: 30),
+                pw.Text(
+                  'انضمّ إلى فريقنا',
+                  textDirection: pw.TextDirection.rtl,
+                  textAlign: pw.TextAlign.center,
+                  style: const pw.TextStyle(
+                    color: red,
+                    fontSize: 31,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.SizedBox(height: 2),
+                pw.Text(
+                  'Join our team',
+                  textAlign: pw.TextAlign.center,
+                  style: const pw.TextStyle(
+                    fontSize: 23,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromInt(0xff272727),
+                  ),
+                ),
+                pw.SizedBox(height: 24),
+                pw.Text(
+                  titleAr.isEmpty ? 'نموذج طلب التوظيف' : titleAr,
+                  textDirection: pw.TextDirection.rtl,
+                  textAlign: pw.TextAlign.center,
+                  maxLines: 2,
+                  style: const pw.TextStyle(
+                    fontSize: 16,
+                    color: PdfColor.fromInt(0xff242424),
+                  ),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  titleEn.isEmpty ? 'Job application form' : titleEn,
+                  textAlign: pw.TextAlign.center,
+                  maxLines: 2,
+                  style: const pw.TextStyle(
+                    fontSize: 10,
+                    color: PdfColor.fromInt(0xff636363),
+                  ),
+                ),
+                pw.SizedBox(height: 23),
+                pw.Expanded(
+                  child: pw.Container(
+                    decoration: pw.BoxDecoration(
+                      color: pale,
+                      border: pw.Border.all(
+                        color: const PdfColor.fromInt(0xfff4d9dc),
+                        width: 1,
+                      ),
+                      borderRadius: pw.BorderRadius.circular(16),
+                    ),
+                    padding: const pw.EdgeInsets.fromLTRB(24, 23, 24, 0),
+                    child: pw.Column(
+                      children: [
+                        pw.Expanded(
+                          child: pw.Center(
+                            child: pw.Container(
+                              width: 240,
+                              height: 240,
+                              padding: const pw.EdgeInsets.all(10),
+                              decoration: pw.BoxDecoration(
+                                color: PdfColors.white,
+                                border: pw.Border.all(
+                                  color: const PdfColor.fromInt(0xffe5dfe0),
+                                ),
+                                borderRadius: pw.BorderRadius.circular(14),
+                              ),
+                              child: pw.Image(qrImage, fit: pw.BoxFit.contain),
+                            ),
+                          ),
+                        ),
+                        pw.Container(
+                          height: 66,
+                          width: double.infinity,
+                          decoration: const pw.BoxDecoration(
+                            color: red,
+                            borderRadius: pw.BorderRadius.only(
+                              bottomLeft: pw.Radius.circular(15),
+                              bottomRight: pw.Radius.circular(15),
+                            ),
+                          ),
+                          child: pw.Column(
+                            mainAxisAlignment: pw.MainAxisAlignment.center,
+                            children: [
+                              pw.Text(
+                                'امسح الرمز للتقديم',
+                                textDirection: pw.TextDirection.rtl,
+                                style: const pw.TextStyle(
+                                  color: PdfColors.white,
+                                  fontSize: 18,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
+                              pw.Text(
+                                'Scan to apply',
+                                style: const pw.TextStyle(
+                                  color: PdfColors.white,
+                                  fontSize: 10,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                pw.SizedBox(height: 16),
+                pw.Text(
+                  'أو استخدم رابط التقديم المباشر',
+                  textDirection: pw.TextDirection.rtl,
+                  textAlign: pw.TextAlign.center,
+                  style: const pw.TextStyle(
+                    fontSize: 10,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromInt(0xff272727),
+                  ),
+                ),
+                pw.SizedBox(height: 5),
+                pw.UrlLink(
+                  destination: link.toString(),
+                  child: pw.Text(
+                    link.toString(),
+                    textAlign: pw.TextAlign.center,
+                    style: const pw.TextStyle(
+                      fontSize: 8,
+                      color: PdfColor.fromInt(0xff414141),
+                    ),
+                  ),
+                ),
+                pw.SizedBox(height: 17),
+                pw.Center(
+                  child: pw.Container(
+                    width: 92,
+                    height: 4,
+                    decoration: pw.BoxDecoration(
+                      color: gold,
+                      borderRadius: pw.BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final name = (titleEn.isEmpty ? 'recruitment-form' : titleEn)
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+          .replaceAll(RegExp(r'^-+|-+$'), '');
+      await saveBytes(
+        '${name.isEmpty ? 'recruitment-form' : name}.pdf',
+        await document.save(),
+        mimeType: 'application/pdf',
+      );
+    } catch (e) {
+      if (mounted) setState(() => error = s(e));
+    }
   }
 
   Future<void> viewVersions(Record f) async {

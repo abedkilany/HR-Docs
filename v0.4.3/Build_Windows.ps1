@@ -16,9 +16,10 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $iconTarget))) { throw 'Flu
 Copy-Item -LiteralPath $iconSource -Destination $iconTarget -Force
 if ((Get-FileHash -LiteralPath $iconSource -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $iconTarget -Algorithm SHA256).Hash) { throw 'Application icon copy verification failed.' }
 Copy-Item (Join-Path $src 'pubspec.yaml') $project -Force
-New-Item -ItemType Directory -Path (Join-Path $project 'assets'),(Join-Path $project 'test') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $project 'assets'),(Join-Path $project 'assets\fonts'),(Join-Path $project 'test') -Force | Out-Null
 Copy-Item (Join-Path $src 'lib\*.dart') (Join-Path $project 'lib') -Force
 Copy-Item (Join-Path $src 'assets\logo.png') (Join-Path $project 'assets') -Force
+Copy-Item (Join-Path $src 'assets\fonts\recruitment_arabic.ttf') (Join-Path $project 'assets\fonts') -Force
 $templateTest = Join-Path $project 'test\widget_test.dart'
 if (Test-Path -LiteralPath $templateTest) {
     if ((Get-Content -LiteralPath $templateTest -Raw) -match 'MyApp\(') { Remove-Item -LiteralPath $templateTest }

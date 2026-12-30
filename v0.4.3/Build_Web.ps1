@@ -16,9 +16,10 @@ if (-not (Test-Path (Join-Path $project 'web\index.html'))) {
 }
 Copy-Item (Join-Path $src 'pubspec.yaml') $project -Force
 Copy-Item (Join-Path $src 'analysis_options.yaml') $project -Force
-New-Item -ItemType Directory -Path (Join-Path $project 'assets'),(Join-Path $project 'test'),(Join-Path $project 'web\icons') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $project 'assets'),(Join-Path $project 'assets\fonts'),(Join-Path $project 'test'),(Join-Path $project 'web\icons') -Force | Out-Null
 Copy-Item (Join-Path $src 'lib\*.dart') (Join-Path $project 'lib') -Force
 Copy-Item (Join-Path $src 'assets\logo.png') (Join-Path $project 'assets') -Force
+Copy-Item (Join-Path $src 'assets\fonts\recruitment_arabic.ttf') (Join-Path $project 'assets\fonts') -Force
 & (Join-Path $src 'Prepare_Web_Fonts.ps1') -Project $project
 Copy-Item (Join-Path $src 'web_template\*') (Join-Path $project 'web') -Force
 Copy-Item (Join-Path $src 'web_icons\favicon.png') (Join-Path $project 'web') -Force

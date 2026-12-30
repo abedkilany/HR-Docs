@@ -47,3 +47,11 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Commit `1a4d1b8` coalesces closely spaced applicant saves, honors Google `Retry-After`, retries transient Sheets `429` responses with exponential backoff, and schedules background recovery while preserving pending writes.
 - Windows Debug received the native sync changes via Hot Reload. Flutter analysis passed; the production Web build completed and was deployed with Worker version `e86c02cc-3830-49c8-9e3c-7c3f305a8f47`.
 - The site returned HTTP 200 and the public forms API returned `PASS`. No applicant write or production form mutation was used to verify rate-limit handling; browser tests were deferred.
+
+## Follow-up: recruitment share PDF
+
+- Replaced the share dialog's PNG download with a one-page A4 PDF poster following the owner-provided `Ali_Baba_Recruitment_Refined` reference: Ali Baba logo and career header, bilingual callout and form titles, QR code, and direct application link.
+- The PDF is generated locally from the selected form's current title and public URL. The URL is clickable in PDF readers; no applicant data is included.
+- Added the reference's embedded Arabic font to app assets and updated the Windows/Web build scripts to carry it into generated runner projects.
+- Web build/analyzer passed with browser tests deferred. Windows Debug build passed from a generated native runner; no end-to-end click-through of PDF saving was performed in this step.
+- Production Worker/Web were deployed as version `8543b4b3-1121-4278-8405-a0832593a701`; the official root and JavaScript bundle both returned HTTP 200. No Google data or forms were modified.
