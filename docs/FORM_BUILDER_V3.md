@@ -56,3 +56,11 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Web build/analyzer passed with browser tests deferred. Windows Debug build passed from a generated native runner; no end-to-end click-through of PDF saving was performed in this step.
 - Production Worker/Web were deployed as version `8543b4b3-1121-4278-8405-a0832593a701`; the official root and JavaScript bundle both returned HTTP 200. No Google data or forms were modified.
 - Follow-up: the first poster font contained Arabic glyphs only, so English words rendered as missing-glyph boxes. Added a Helvetica fallback and hot-reloaded the open Windows Debug app; rebuilt and redeployed Web as version `64e43f97-4a47-4c82-b1d4-d40f69965e05`. Generate a fresh PDF to see the corrected Latin text; previously downloaded PDFs are unchanged.
+
+## Follow-up: public application form redesign
+
+- Reworked the public application page to follow the owner-provided `Ali_Baba_Application_Form_Preview.html` visual reference: Ali Baba header, bilingual language switch, clear application title/description, separated field labels, cleaner controls, upload panel, progress and submission states, and a responsive card layout.
+- Existing publication loading, conditional questions, sections, validation, privacy consent, file uploads, retry/idempotency key, and submission flow remain in the existing `PublicFormPage` implementation.
+- Set the generated Web build to use its bundled Noto Sans Arabic family for the public form and adjusted desktop field sizing for two columns while retaining one column on narrow screens.
+- Flutter analyzer passed with fatal infos/warnings. Browser tests remain deferred. No application submission or production data mutation was used for visual verification.
+- Visually checked the live Arabic form after deployment at desktop width: two-column fields and readable submit text are present. Production Worker/Web version `3e5bb5d1-78bd-47f4-ab33-281fdd9adca0` serves the updated page. The Windows Debug project received the same page change through Hot Reload.

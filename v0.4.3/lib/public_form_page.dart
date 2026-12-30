@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'forms_api.dart';
 import 'model.dart';
@@ -405,195 +406,728 @@ class _PublicFormPageState extends State<PublicFormPage> {
         label = s(q[ar ? 'label_ar' : 'label_en']),
         type = s(q['type']),
         required = q['required'] == true;
-    final title = '$label${required ? ' *' : ''}';
+    final help = s(q['description']);
+    Widget framed(Widget control) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RichText(
+          text: TextSpan(
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: const Color(0xff25272c),
+              fontWeight: FontWeight.w700,
+            ),
+            children: [
+              TextSpan(text: label),
+              if (required)
+                const TextSpan(
+                  text: ' *',
+                  style: TextStyle(color: Color(0xffe31b23)),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 7),
+        control,
+        if (help.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Text(
+            help,
+            style: const TextStyle(fontSize: 12, color: Color(0xff626974)),
+          ),
+        ],
+      ],
+    );
+    final errorText = fieldErrors[id];
+    final inputDecoration = InputDecoration(
+      hintText: s(q[ar ? 'placeholder_ar' : 'placeholder_en']),
+      errorText: errorText,
+    );
     if (['choice', 'select', 'yes_no'].contains(type)) {
       final opts = (q['options'] as List).cast<Record>();
-      return DropdownButtonFormField<String>(
-        initialValue: answers[id] as String?,
-        decoration: InputDecoration(
-          labelText: title,
-          errorText: fieldErrors[id],
+      return framed(
+        DropdownButtonFormField<String>(
+          initialValue: answers[id] as String?,
+          decoration: inputDecoration.copyWith(
+            hintText: t('Choose an option', 'اختر إجابة'),
+          ),
+          items: [
+            for (final o in opts)
+              DropdownMenuItem(
+                value: s(o['id']),
+                child: Text(s(o[ar ? 'ar' : 'en'])),
+              ),
+          ],
+          onChanged: busy ? null : (v) => changed(id, v),
         ),
-        items: [
-          for (final o in opts)
-            DropdownMenuItem(
-              value: s(o['id']),
-              child: Text(s(o[ar ? 'ar' : 'en'])),
-            ),
-        ],
-        onChanged: busy ? null : (v) => changed(id, v),
       );
     }
     if (type == 'multi_choice') {
       final selected = (answers[id] as List?) ?? const [];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title),
-          for (final option in (q['options'] as List).cast<Record>())
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(s(option[ar ? 'ar' : 'en'])),
-              value: selected.contains(option['id']),
-              onChanged: busy
-                  ? null
-                  : (value) {
-                      final next = selected.toList();
-                      value == true
-                          ? next.add(option['id'])
-                          : next.remove(option['id']);
-                      changed(id, next);
-                    },
-            ),
-          if (fieldErrors[id] != null)
-            Text(fieldErrors[id]!, style: const TextStyle(color: Colors.red)),
-        ],
+      return framed(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final option in (q['options'] as List).cast<Record>()) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: selected.contains(option['id'])
+                      ? const Color(0xfffff7f7)
+                      : Colors.white,
+                  border: Border.all(
+                    color: selected.contains(option['id'])
+                        ? const Color(0xffe31b23)
+                        : const Color(0xffdfe2e7),
+                  ),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: CheckboxListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  title: Text(s(option[ar ? 'ar' : 'en'])),
+                  value: selected.contains(option['id']),
+                  onChanged: busy
+                      ? null
+                      : (value) {
+                          final next = selected.toList();
+                          value == true
+                              ? next.add(option['id'])
+                              : next.remove(option['id']);
+                          changed(id, next);
+                        },
+                ),
+              ),
+            ],
+            if (errorText != null)
+              Text(errorText, style: const TextStyle(color: Color(0xffb42318))),
+          ],
+        ),
       );
     }
     if (type == 'rating') {
       final min = (q['min'] as int?) ?? 1, max = (q['max'] as int?) ?? 5;
-      return DropdownButtonFormField<int>(
-        initialValue: answers[id] as int?,
-        decoration: InputDecoration(
-          labelText: title,
-          errorText: fieldErrors[id],
+      return framed(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var value = min; value <= max; value++)
+              ChoiceChip(
+                label: Text('$value'),
+                selected: answers[id] == value,
+                onSelected: busy ? null : (_) => changed(id, value),
+              ),
+            if (errorText != null)
+              Text(errorText, style: const TextStyle(color: Color(0xffb42318))),
+          ],
         ),
-        items: [
-          for (var value = min; value <= max; value++)
-            DropdownMenuItem(value: value, child: Text('$value')),
-        ],
-        onChanged: busy ? null : (value) => changed(id, value),
       );
     }
     if (type == 'attachment' || type == 'attachments') {
       final files = uploads[id] ?? const <XFile>[];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          OutlinedButton.icon(
-            onPressed: busy || choosingFile ? null : () => chooseFile(q),
-            icon: const Icon(Icons.attach_file),
-            label: Text(
-              files.isEmpty
-                  ? title
-                  : t(
-                      '${files.length} file(s) selected',
-                      'تم اختيار ${files.length} ملف',
-                    ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (choosingFile) const LinearProgressIndicator(),
-          for (final file in files)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.description_outlined),
-              title: Text(
-                file.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      return framed(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CustomPaint(
+              foregroundPainter: const _DashedUploadBorder(
+                color: Color(0xffcbd0d7),
+                radius: 10,
               ),
-              trailing: IconButton(
-                tooltip: t('Remove', 'إزالة'),
-                onPressed: busy
-                    ? null
-                    : () {
-                        setState(() => uploads[id]?.remove(file));
-                        final removed = pendingFiles.entries
-                            .where(
-                              (entry) =>
-                                  entry.value['name'] == file.name &&
-                                  entry.value['question_id'] == id,
-                            )
-                            .map((entry) => entry.key)
-                            .firstOrNull;
-                        if (removed != null) pendingFiles.remove(removed);
-                        if (type == 'attachments') {
-                          answers[id] = pendingFiles.values
-                              .where((item) => item['question_id'] == id)
-                              .map((item) => {'id': item['id']})
-                              .toList();
-                        } else {
-                          answers.remove(id);
-                        }
-                        requestKey = uuid();
-                      },
-                icon: const Icon(Icons.close),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: busy || choosingFile ? null : () => chooseFile(q),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 82),
+                  padding: const EdgeInsets.all(15),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.upload_file_outlined,
+                        color: Color(0xff6e7680),
+                        size: 24,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              files.isEmpty
+                                  ? t('Choose a file', 'اختر ملفاً')
+                                  : t(
+                                      '${files.length} file(s) selected',
+                                      'تم اختيار ${files.length} ملف',
+                                    ),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              files.isEmpty
+                                  ? t(
+                                      'PDF or image · up to 10 MB each',
+                                      'PDF أو صورة · حتى 10 MB لكل ملف',
+                                    )
+                                  : files.map((file) => file.name).join(', '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xff626974),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          if (fieldErrors[id] != null)
-            Text(fieldErrors[id]!, style: const TextStyle(color: Colors.red)),
-        ],
+            if (choosingFile) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(),
+            ],
+            for (final file in files)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.description_outlined),
+                title: Text(
+                  file.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: t('Remove', 'إزالة'),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          setState(() => uploads[id]?.remove(file));
+                          final removed = pendingFiles.entries
+                              .where(
+                                (entry) =>
+                                    entry.value['name'] == file.name &&
+                                    entry.value['question_id'] == id,
+                              )
+                              .map((entry) => entry.key)
+                              .firstOrNull;
+                          if (removed != null) pendingFiles.remove(removed);
+                          if (type == 'attachments') {
+                            answers[id] = pendingFiles.values
+                                .where((item) => item['question_id'] == id)
+                                .map((item) => {'id': item['id']})
+                                .toList();
+                          } else {
+                            answers.remove(id);
+                          }
+                          requestKey = uuid();
+                        },
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+            if (errorText != null)
+              Text(errorText, style: const TextStyle(color: Color(0xffb42318))),
+          ],
+        ),
       );
     }
     if (type == 'date') {
-      return TextFormField(
-        readOnly: true,
-        initialValue: s(answers[id]),
-        decoration: InputDecoration(
-          labelText: title,
-          errorText: fieldErrors[id],
-          suffixIcon: const Icon(Icons.calendar_today),
-        ),
-        onTap: busy
-            ? null
-            : () async {
-                final now = DateTime.now(),
-                    d = await showDatePicker(
-                      context: context,
-                      initialDate: now,
-                      firstDate: DateTime(1950),
-                      lastDate: DateTime(2100),
+      return framed(
+        TextFormField(
+          readOnly: true,
+          initialValue: s(answers[id]),
+          decoration: inputDecoration.copyWith(
+            suffixIcon: const Icon(Icons.calendar_today),
+          ),
+          onTap: busy
+              ? null
+              : () async {
+                  final now = DateTime.now(),
+                      d = await showDatePicker(
+                        context: context,
+                        initialDate: now,
+                        firstDate: DateTime(1950),
+                        lastDate: DateTime(2100),
+                      );
+                  if (d != null) {
+                    changed(
+                      id,
+                      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
                     );
-                if (d != null) {
-                  changed(
-                    id,
-                    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
-                  );
-                }
-              },
+                  }
+                },
+        ),
       );
     }
-    if (type == 'time')
-      return TextFormField(
-        readOnly: true,
-        initialValue: s(answers[id]),
-        decoration: InputDecoration(
-          labelText: title,
-          errorText: fieldErrors[id],
-          suffixIcon: const Icon(Icons.schedule),
-        ),
-        onTap: busy
-            ? null
-            : () async {
-                final selected = await showTimePicker(
-                  context: context,
-                  initialTime: TimeOfDay.now(),
-                );
-                if (selected != null)
-                  changed(
-                    id,
-                    '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}',
+    if (type == 'time') {
+      return framed(
+        TextFormField(
+          readOnly: true,
+          initialValue: s(answers[id]),
+          decoration: inputDecoration.copyWith(
+            suffixIcon: const Icon(Icons.schedule),
+          ),
+          onTap: busy
+              ? null
+              : () async {
+                  final selected = await showTimePicker(
+                    context: context,
+                    initialTime: TimeOfDay.now(),
                   );
-              },
+                  if (selected != null)
+                    changed(
+                      id,
+                      '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}',
+                    );
+                },
+        ),
       );
-    return TextFormField(
-      initialValue: s(answers[id]),
-      keyboardType: type == 'number'
-          ? TextInputType.number
-          : type == 'text' || type == 'long_text'
-          ? TextInputType.multiline
-          : type == 'email'
-          ? TextInputType.emailAddress
-          : type == 'phone'
-          ? TextInputType.phone
-          : TextInputType.text,
-      maxLines: type == 'long_text' ? 5 : 1,
-      decoration: InputDecoration(labelText: title, errorText: fieldErrors[id]),
-      onChanged: (v) =>
-          changed(id, type == 'number' ? (double.tryParse(v) ?? v) : v),
+    }
+    return framed(
+      TextFormField(
+        initialValue: s(answers[id]),
+        keyboardType: type == 'number'
+            ? TextInputType.number
+            : type == 'text' || type == 'long_text'
+            ? TextInputType.multiline
+            : type == 'email'
+            ? TextInputType.emailAddress
+            : type == 'phone'
+            ? TextInputType.phone
+            : TextInputType.text,
+        maxLines: type == 'long_text' ? 5 : 1,
+        decoration: inputDecoration,
+        onChanged: (v) =>
+            changed(id, type == 'number' ? (double.tryParse(v) ?? v) : v),
+      ),
     );
   }
+
+  Widget _applicationCard(
+    BuildContext context, {
+    required double width,
+    required bool validLogoUrl,
+    required String logoUrl,
+    required Color primary,
+  }) {
+    final title = s(form[ar ? 'title_ar' : 'title_en']).isEmpty
+        ? s(form[ar ? 'title_en' : 'title_ar'])
+        : s(form[ar ? 'title_ar' : 'title_en']);
+    final description = s(form[ar ? 'description_ar' : 'description_en']);
+    final activeQuestions = sectionQuestions();
+    final cardPadding = width < 600 ? 20.0 : 38.0;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xffe1e4e8)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0c25272c),
+            blurRadius: 22,
+            offset: Offset(0, 5),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 5,
+            child: Row(
+              children: [
+                Expanded(flex: 4, child: ColoredBox(color: primary)),
+                const Expanded(
+                  flex: 1,
+                  child: ColoredBox(color: Color(0xfff0bf15)),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              cardPadding,
+              width < 600 ? 18 : 24,
+              cardPadding,
+              cardPadding,
+            ),
+            child: done
+                ? _successContent(context)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: validLogoUrl
+                                  ? Image.network(
+                                      logoUrl,
+                                      height: 48,
+                                      width: 166,
+                                      fit: BoxFit.contain,
+                                      headers: imageHeaders(logoUrl),
+                                      errorBuilder: (_, __, ___) =>
+                                          const SizedBox.shrink(),
+                                    )
+                                  : Image.asset(
+                                      'assets/logo.png',
+                                      height: 48,
+                                      width: 166,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) =>
+                                          const SizedBox.shrink(),
+                                    ),
+                            ),
+                          ),
+                          if (form['language'] == 'both' ||
+                              form['language'] == null)
+                            OutlinedButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() => ar = !ar),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xff25272c),
+                                side: const BorderSide(
+                                  color: Color(0xffdfe2e7),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              child: Text(ar ? 'English' : 'العربية'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 22),
+                      formImage(s(form['image_url']), height: 190),
+                      if (s(form['image_url']).isNotEmpty)
+                        const SizedBox(height: 18),
+                      Text(
+                        t('APPLICATION FORM', 'نموذج التقديم'),
+                        style: const TextStyle(
+                          color: Color(0xffe31b23),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              color: const Color(0xff25272c),
+                              fontWeight: FontWeight.w800,
+                              height: 1.2,
+                            ),
+                      ),
+                      if (description.isNotEmpty) ...[
+                        const SizedBox(height: 9),
+                        Text(
+                          description,
+                          style: const TextStyle(
+                            color: Color(0xff626974),
+                            height: 1.55,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 22),
+                      if (sections.length > 1) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: LinearProgressIndicator(
+                                value: (currentSection + 1) / sections.length,
+                                minHeight: 5,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              '${currentSection + 1} / ${sections.length}',
+                              style: const TextStyle(
+                                color: Color(0xff626974),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                      ],
+                      if (sections.isNotEmpty) ...[
+                        if (s(sections[currentSection]['image_url']).isNotEmpty)
+                          formImage(
+                            s(sections[currentSection]['image_url']),
+                            height: 130,
+                          ),
+                        Text(
+                          s(
+                            sections[currentSection][ar
+                                ? 'title_ar'
+                                : 'title_en'],
+                          ),
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (s(
+                          sections[currentSection][ar
+                              ? 'description_ar'
+                              : 'description_en'],
+                        ).isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 12),
+                            child: Text(
+                              s(
+                                sections[currentSection][ar
+                                    ? 'description_ar'
+                                    : 'description_en'],
+                              ),
+                              style: const TextStyle(color: Color(0xff626974)),
+                            ),
+                          ),
+                      ],
+                      if (activeQuestions.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          child: Text(
+                            t(
+                              'No questions are available on this page.',
+                              'لا توجد أسئلة في هذه الصفحة.',
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      else
+                        LayoutBuilder(
+                          builder: (context, fieldConstraints) {
+                            final fieldsWidth = fieldConstraints.maxWidth;
+                            final twoColumns = fieldsWidth >= 600;
+                            return Wrap(
+                              spacing: 18,
+                              runSpacing: 19,
+                              children: [
+                                for (final q in activeQuestions)
+                                  SizedBox(
+                                    width:
+                                        twoColumns &&
+                                            !{
+                                              'long_text',
+                                              'multi_choice',
+                                              'attachment',
+                                              'attachments',
+                                            }.contains(s(q['type']))
+                                        ? fieldsWidth / 2 - 14
+                                        : fieldsWidth,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (s(q['image_url']).isNotEmpty) ...[
+                                          formImage(
+                                            s(q['image_url']),
+                                            height: 105,
+                                          ),
+                                          const SizedBox(height: 8),
+                                        ],
+                                        field(q),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      if (s(
+                        form[ar ? 'privacy_ar' : 'privacy_en'],
+                      ).isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xfff7f8fa),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xffe1e4e8)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                t('Privacy notice', 'إشعار الخصوصية'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 7),
+                              Text(
+                                s(form[ar ? 'privacy_ar' : 'privacy_en']),
+                                style: const TextStyle(height: 1.5),
+                              ),
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                value: privacyAccepted,
+                                onChanged: busy
+                                    ? null
+                                    : (v) => setState(
+                                        () => privacyAccepted = v == true,
+                                      ),
+                                title: Text(
+                                  t(
+                                    'I have read this notice.',
+                                    'قرأت هذا الإشعار.',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (error.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xfffff1f0),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            error,
+                            style: const TextStyle(color: Color(0xffb42318)),
+                          ),
+                        ),
+                      ],
+                      if (busy) ...[
+                        const SizedBox(height: 14),
+                        const LinearProgressIndicator(minHeight: 3),
+                        const SizedBox(height: 8),
+                        Text(
+                          t(
+                            'Uploading attachments and saving application…',
+                            'جارٍ رفع المرفقات وحفظ الطلب…',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xff626974),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final previous = sectionHistory.isEmpty
+                              ? null
+                              : OutlinedButton.icon(
+                                  onPressed: busy ? null : previousSection,
+                                  icon: const Icon(Icons.arrow_back),
+                                  label: Text(t('Back', 'السابق')),
+                                );
+                          final next = !lastSection
+                              ? FilledButton.icon(
+                                  onPressed: busy ? null : nextSection,
+                                  icon: const Icon(Icons.arrow_forward),
+                                  label: Text(t('Continue', 'متابعة')),
+                                )
+                              : FilledButton(
+                                  onPressed: busy ? null : submit,
+                                  child: Text(
+                                    busy
+                                        ? t('Sending…', 'جارٍ الإرسال…')
+                                        : t(
+                                            'Submit application',
+                                            'إرسال الطلب',
+                                          ),
+                                  ),
+                                );
+                          if (constraints.maxWidth < 420) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [if (previous != null) previous, next],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              if (previous != null) previous,
+                              const Spacer(),
+                              next,
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 24),
+                      const Divider(height: 1),
+                      const SizedBox(height: 14),
+                      Text(
+                        t(
+                          'Ali Baba Recruitment · Your information is handled securely.',
+                          'علي بابا للتوظيف · تُعالج معلوماتك بسرية وأمان.',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xff7a818b),
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _successContent(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 12),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CircleAvatar(
+          radius: 34,
+          backgroundColor: Color(0xffe8f5ed),
+          child: Icon(Icons.check_rounded, color: Color(0xff18864b), size: 38),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          t('Application received', 'تم استلام الطلب'),
+          style: Theme.of(
+            context,
+          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          t(
+            'Thank you. Your application has been submitted.',
+            'شكراً لك، تم إرسال طلبك بنجاح.',
+          ),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xff626974)),
+        ),
+        const SizedBox(height: 22),
+        Text(
+          t('REFERENCE NUMBER', 'الرقم المرجعي'),
+          style: const TextStyle(
+            color: Color(0xff626974),
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1,
+          ),
+        ),
+        const SizedBox(height: 7),
+        SelectableText(
+          reference,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: const Color(0xffe31b23),
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -611,11 +1145,55 @@ class _PublicFormPageState extends State<PublicFormPage> {
     );
     final family = s(branding['font_family']);
     final baseTheme = Theme.of(context);
+    final effectiveFamily = family.isNotEmpty && family != 'default'
+        ? family
+        : (kIsWeb ? 'NotoSansArabic' : null);
     final publicTheme = baseTheme.copyWith(
       colorScheme: baseTheme.colorScheme.copyWith(primary: primary),
-      textTheme: family.isEmpty || family == 'default'
+      textTheme: effectiveFamily == null
           ? baseTheme.textTheme
-          : baseTheme.textTheme.apply(fontFamily: family),
+          : baseTheme.textTheme.apply(fontFamily: effectiveFamily),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: Colors.white,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 15,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: const BorderSide(color: Color(0xffcfd4dc)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: const BorderSide(color: Color(0xffcfd4dc)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: BorderSide(color: primary, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: const BorderSide(color: Color(0xffc62828)),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: const BorderSide(color: Color(0xffc62828), width: 1.5),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 48),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          textStyle: TextStyle(
+            fontFamily: effectiveFamily,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     );
     final logoUrl = s(branding['logo_url']);
     final logoUri = Uri.tryParse(logoUrl);
@@ -631,310 +1209,33 @@ class _PublicFormPageState extends State<PublicFormPage> {
         child: Scaffold(
           backgroundColor: background,
           body: SafeArea(
-            child: SingleChildScrollView(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 780),
-                  child: Padding(
-                    padding: EdgeInsets.all(width < 600 ? 16 : 32),
-                    child: Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(width < 600 ? 20 : 32),
-                        child: publication == null
-                            ? Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (error.isEmpty)
-                                    const CircularProgressIndicator()
-                                  else
-                                    Text(error),
-                                ],
-                              )
-                            : done
-                            ? Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.check_circle_outline,
-                                    color: Colors.green,
-                                    size: 52,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Text(
-                                    t(
-                                      'Application received',
-                                      'تم استلام الطلب',
-                                    ),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.headlineSmall,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(t('Reference number', 'الرقم المرجعي')),
-                                  SelectableText(
-                                    reference,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                ],
-                              )
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (form['language'] == 'both' ||
-                                      form['language'] == null)
-                                    Align(
-                                      alignment: AlignmentDirectional.centerEnd,
-                                      child: TextButton(
-                                        onPressed: busy
-                                            ? null
-                                            : () => setState(() => ar = !ar),
-                                        child: Text(ar ? 'English' : 'العربية'),
-                                      ),
-                                    ),
-                                  Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: validLogoUrl
-                                        ? Image.network(
-                                            logoUrl,
-                                            height: 60,
-                                            width: 150,
-                                            fit: BoxFit.contain,
-                                            headers: imageHeaders(logoUrl),
-                                            errorBuilder: (_, __, ___) =>
-                                                const SizedBox.shrink(),
-                                          )
-                                        : Image.asset(
-                                            'assets/logo.png',
-                                            height: 60,
-                                            width: 150,
-                                            fit: BoxFit.contain,
-                                            errorBuilder: (_, __, ___) =>
-                                                const SizedBox.shrink(),
-                                          ),
-                                  ),
-                                  Text(
-                                    s(
-                                          form[ar ? 'title_ar' : 'title_en'],
-                                        ).isEmpty
-                                        ? s(form[ar ? 'title_en' : 'title_ar'])
-                                        : s(form[ar ? 'title_ar' : 'title_en']),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.headlineSmall,
-                                  ),
-                                  formImage(s(form['image_url'])),
-                                  if (s(
-                                    form[ar
-                                        ? 'description_ar'
-                                        : 'description_en'],
-                                  ).isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 8),
-                                      child: Text(
-                                        s(
-                                          form[ar
-                                              ? 'description_ar'
-                                              : 'description_en'],
-                                        ),
-                                      ),
-                                    ),
-                                  const SizedBox(height: 18),
-                                  if (sections.length > 1) ...[
-                                    LinearProgressIndicator(
-                                      value:
-                                          (currentSection + 1) /
-                                          sections.length,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      '${t('Page', 'صفحة')} ${currentSection + 1} ${t('of', 'من')} ${sections.length}',
-                                      textAlign: TextAlign.end,
-                                    ),
-                                  ],
-                                  if (sections.isNotEmpty) ...[
-                                    formImage(
-                                      s(sections[currentSection]['image_url']),
-                                      height: 120,
-                                    ),
-                                    Text(
-                                      s(
-                                        sections[currentSection][ar
-                                            ? 'title_ar'
-                                            : 'title_en'],
-                                      ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleLarge,
-                                    ),
-                                    if (s(
-                                      sections[currentSection][ar
-                                          ? 'description_ar'
-                                          : 'description_en'],
-                                    ).isNotEmpty)
-                                      Text(
-                                        s(
-                                          sections[currentSection][ar
-                                              ? 'description_ar'
-                                              : 'description_en'],
-                                        ),
-                                      ),
-                                    const SizedBox(height: 12),
-                                  ],
-                                  for (final q in sectionQuestions())
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 16,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          formImage(
-                                            s(q['image_url']),
-                                            height: 105,
-                                          ),
-                                          field(q),
-                                        ],
-                                      ),
-                                    ),
-                                  if (s(
-                                    form[ar ? 'privacy_ar' : 'privacy_en'],
-                                  ).isNotEmpty) ...[
-                                    Card(
-                                      color: const Color(0xfffafbfc),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              t(
-                                                'Privacy notice',
-                                                'إشعار الخصوصية',
-                                              ),
-                                              style: Theme.of(
-                                                context,
-                                              ).textTheme.titleMedium,
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              s(
-                                                form[ar
-                                                    ? 'privacy_ar'
-                                                    : 'privacy_en'],
-                                              ),
-                                            ),
-                                            CheckboxListTile(
-                                              contentPadding: EdgeInsets.zero,
-                                              value: privacyAccepted,
-                                              onChanged: busy
-                                                  ? null
-                                                  : (v) => setState(
-                                                      () => privacyAccepted =
-                                                          v == true,
-                                                    ),
-                                              title: Text(
-                                                t(
-                                                  'I have read this notice.',
-                                                  'قرأت هذا الإشعار.',
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  if (error.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 12,
-                                      ),
-                                      child: Text(
-                                        error,
-                                        style: const TextStyle(
-                                          color: Colors.red,
-                                        ),
-                                      ),
-                                    ),
-                                  if (busy) ...[
-                                    const SizedBox(height: 8),
-                                    const LinearProgressIndicator(),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      t(
-                                        'Uploading attachments and saving application…',
-                                        'جارٍ رفع المرفقات وحفظ الطلب…',
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                  LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      final previous = sectionHistory.isEmpty
-                                          ? null
-                                          : OutlinedButton.icon(
-                                              onPressed: busy
-                                                  ? null
-                                                  : previousSection,
-                                              icon: const Icon(
-                                                Icons.arrow_back,
-                                              ),
-                                              label: Text(t('Back', 'السابق')),
-                                            );
-                                      final next = !lastSection
-                                          ? FilledButton.icon(
-                                              onPressed: busy
-                                                  ? null
-                                                  : nextSection,
-                                              icon: const Icon(
-                                                Icons.arrow_forward,
-                                              ),
-                                              label: Text(
-                                                t('Continue', 'متابعة'),
-                                              ),
-                                            )
-                                          : FilledButton(
-                                              onPressed: busy ? null : submit,
-                                              child: Text(
-                                                busy
-                                                    ? t(
-                                                        'Sending…',
-                                                        'جارٍ الإرسال…',
-                                                      )
-                                                    : t(
-                                                        'Submit application',
-                                                        'إرسال الطلب',
-                                                      ),
-                                              ),
-                                            );
-                                      if (constraints.maxWidth < 420) {
-                                        return Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            if (previous != null) previous,
-                                            next,
-                                          ],
-                                        );
-                                      }
-                                      return Row(
-                                        children: [
-                                          if (previous != null) previous,
-                                          const Spacer(),
-                                          next,
-                                        ],
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ),
+            child: LayoutBuilder(
+              builder: (context, viewport) => SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: width < 600 ? 14 : 28,
+                  vertical: width < 600 ? 18 : 32,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 740),
+                    child: publication == null
+                        ? Padding(
+                            padding: const EdgeInsets.all(48),
+                            child: error.isEmpty
+                                ? const Center(
+                                    child: CircularProgressIndicator(),
+                                  )
+                                : Text(error, textAlign: TextAlign.center),
+                          )
+                        : _applicationCard(
+                            context,
+                            width: viewport.maxWidth
+                                .clamp(0.0, 740.0)
+                                .toDouble(),
+                            validLogoUrl: validLogoUrl,
+                            logoUrl: logoUrl,
+                            primary: primary,
+                          ),
                   ),
                 ),
               ),
@@ -944,4 +1245,34 @@ class _PublicFormPageState extends State<PublicFormPage> {
       ),
     );
   }
+}
+
+class _DashedUploadBorder extends CustomPainter {
+  const _DashedUploadBorder({required this.color, required this.radius});
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)),
+      );
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final end = (distance + 6).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance += 10;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedUploadBorder oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }
