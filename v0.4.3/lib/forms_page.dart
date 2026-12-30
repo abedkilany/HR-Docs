@@ -323,7 +323,11 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
       const red = PdfColor.fromInt(0xffd91b24);
       const pale = PdfColor.fromInt(0xfffff4f4);
       const gold = PdfColor.fromInt(0xfff0bd12);
-      final theme = pw.ThemeData.withFont(base: arabic, bold: arabic);
+      final theme = pw.ThemeData.withFont(
+        base: arabic,
+        bold: arabic,
+        fontFallback: [pw.Font.helvetica()],
+      );
 
       document.addPage(
         pw.Page(

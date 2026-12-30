@@ -55,3 +55,4 @@ V3 continues the current `feature/form-builder-v2` branch and existing app/Worke
 - Added the reference's embedded Arabic font to app assets and updated the Windows/Web build scripts to carry it into generated runner projects.
 - Web build/analyzer passed with browser tests deferred. Windows Debug build passed from a generated native runner; no end-to-end click-through of PDF saving was performed in this step.
 - Production Worker/Web were deployed as version `8543b4b3-1121-4278-8405-a0832593a701`; the official root and JavaScript bundle both returned HTTP 200. No Google data or forms were modified.
+- Follow-up: the first poster font contained Arabic glyphs only, so English words rendered as missing-glyph boxes. Added a Helvetica fallback and hot-reloaded the open Windows Debug app; rebuilt and redeployed Web as version `64e43f97-4a47-4c82-b1d4-d40f69965e05`. Generate a fresh PDF to see the corrected Latin text; previously downloaded PDFs are unchanged.
