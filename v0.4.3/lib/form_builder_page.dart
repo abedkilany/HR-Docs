@@ -135,7 +135,13 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       final inSection =
           selectedSection == '__all__' ||
           (selectedSection == '__shared__'
-              ? (q['section_id'] == null || s(q['section_id']).isEmpty)
+              ? (q['section_id'] == null ||
+                    s(q['section_id']).isEmpty ||
+                    sections.any(
+                      (section) =>
+                          section['kind'] == 'shared' &&
+                          s(section['id']) == s(q['section_id']),
+                    ))
               : selectedSection == '__final__'
               ? (['attachment', 'attachments', 'file'].contains(s(q['type'])) ||
                     s(q['field_key']) == 'expected_salary')
@@ -150,7 +156,28 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
       s(section[ar ? 'title_ar' : 'title_en']);
   int sectionCount(String id) => id == '__shared__'
       ? questions
-            .where((q) => q['section_id'] == null || s(q['section_id']).isEmpty)
+            .where(
+              (q) =>
+                  q['section_id'] == null ||
+                  s(q['section_id']).isEmpty ||
+                  sections.any(
+                    (section) =>
+                        section['kind'] == 'shared' &&
+                        s(section['id']) == s(q['section_id']),
+                  ),
+            )
+            .length
+      : id == '__final__'
+      ? questions
+            .where(
+              (q) =>
+                  [
+                    'attachment',
+                    'attachments',
+                    'file',
+                  ].contains(s(q['type'])) ||
+                  s(q['field_key']) == 'expected_salary',
+            )
             .length
       : questions.where((q) => s(q['section_id']) == id).length;
   int indexOfQuestion(Record q) =>
@@ -1061,6 +1088,11 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
         selectedSection != '__shared__' &&
         sections.any((section) => s(section['id']) == selectedSection))
       'section_id': selectedSection,
+    if (selectedSection == '__shared__' &&
+        sections.any((section) => section['kind'] == 'shared'))
+      'section_id': s(
+        sections.firstWhere((section) => section['kind'] == 'shared')['id'],
+      ),
   };
 
   void addQuestion() {
@@ -1343,9 +1375,30 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     }
     final sectionId = uuid();
     final optionId = uuid();
-    final sourceSectionId = s(selector['section_id']).isEmpty
-        ? (sections.isEmpty ? '' : s(sections.first['id']))
-        : s(selector['section_id']);
+    var sourceSectionId = s(selector['section_id']);
+    if (sourceSectionId.isEmpty && sections.isNotEmpty) {
+      sourceSectionId = s(sections.first['id']);
+      selector['section_id'] = sourceSectionId;
+    }
+    if (sections.isEmpty) {
+      sourceSectionId = uuid();
+      final shared = <String, dynamic>{
+        'id': sourceSectionId,
+        'kind': 'shared',
+        'title_en': 'Shared information',
+        'title_ar': 'المعلومات المشتركة',
+        'description_en': '',
+        'description_ar': '',
+      };
+      for (final question in questions) {
+        if (s(question['section_id']).isEmpty) {
+          question['section_id'] = sourceSectionId;
+        }
+      }
+      selector['section_id'] = sourceSectionId;
+      sections.add(shared);
+      draft['sections'] = sections;
+    }
     final sourceIndex = sections.indexWhere(
       (section) => s(section['id']) == sourceSectionId,
     );
@@ -2664,6 +2717,209 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
     formId: s(draft['id']),
     previewForm: draft,
   );
+
+  Widget questionsAndJobsTab() {
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 760;
+    final groups = sections
+        .where((section) => section['kind'] != 'shared')
+        .toList();
+    final sidebar = Card(
+      margin: const EdgeInsets.all(10),
+      child: ListView(
+        padding: const EdgeInsets.all(8),
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: s(draft['language']),
+              decoration: InputDecoration(
+                labelText: t('Form language', 'لغة النموذج'),
+              ),
+              items: [
+                DropdownMenuItem(
+                  value: 'both',
+                  child: Text(t('Arabic and English', 'العربية والإنجليزية')),
+                ),
+                const DropdownMenuItem(value: 'ar', child: Text('العربية')),
+                const DropdownMenuItem(value: 'en', child: Text('English')),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() => draft['language'] = value);
+                changed();
+              },
+            ),
+          ),
+          ListTile(
+            selected: selectedSection == '__shared__',
+            leading: const Icon(Icons.people_outline),
+            title: Text(
+              t('Shared information', 'المعلومات المشتركة'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Chip(label: Text('${sectionCount('__shared__')}')),
+            onTap: () => setState(() {
+              selectedSection = '__shared__';
+              final items = visibleQuestions;
+              selected = items.isEmpty ? -1 : indexOfQuestion(items.first);
+            }),
+          ),
+          for (var i = 0; i < groups.length; i++)
+            ListTile(
+              selected: selectedSection == s(groups[i]['id']),
+              leading: const Icon(Icons.work_outline),
+              title: Text(
+                sectionTitle(groups[i]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Chip(label: Text('${sectionCount(s(groups[i]['id']))}')),
+                  PopupMenuButton<String>(
+                    onSelected: (action) {
+                      final actualIndex = sections.indexOf(groups[i]);
+                      if (action == 'rename') renameJob(actualIndex);
+                      if (action == 'duplicate') duplicateJob(actualIndex);
+                      if (action == 'remove') removeJob(actualIndex);
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'rename',
+                        child: Text(t('Rename', 'إعادة التسمية')),
+                      ),
+                      PopupMenuItem(
+                        value: 'duplicate',
+                        child: Text(t('Duplicate', 'إنشاء نسخة')),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text(t('Remove', 'حذف')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              onTap: () => setState(() {
+                selectedSection = s(groups[i]['id']);
+                final items = visibleQuestions;
+                selected = items.isEmpty ? -1 : indexOfQuestion(items.first);
+              }),
+            ),
+          ListTile(
+            selected: selectedSection == '__final__',
+            leading: const Icon(Icons.attach_file_outlined),
+            title: Text(
+              t('Salary and attachments', 'الراتب والمرفقات'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Chip(label: Text('${sectionCount('__final__')}')),
+            onTap: () => setState(() {
+              selectedSection = '__final__';
+              final items = visibleQuestions;
+              selected = items.isEmpty ? -1 : indexOfQuestion(items.first);
+            }),
+          ),
+          const Divider(),
+          TextButton.icon(
+            onPressed: addJob,
+            icon: const Icon(Icons.add_business_outlined),
+            label: Text(t('Add job', 'إضافة وظيفة')),
+          ),
+          TextButton.icon(
+            onPressed: addSection,
+            icon: const Icon(Icons.add),
+            label: Text(t('Add page or section', 'إضافة صفحة أو قسم')),
+          ),
+        ],
+      ),
+    );
+    final questionsPane = ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Text(
+          selectedSection == '__shared__'
+              ? t('Shared information', 'المعلومات المشتركة')
+              : selectedSection == '__final__'
+              ? t('Salary and attachments', 'الراتب والمرفقات')
+              : groups.where((item) => s(item['id']) == selectedSection).isEmpty
+              ? t('Questions', 'الأسئلة')
+              : sectionTitle(
+                  groups.firstWhere((item) => s(item['id']) == selectedSection),
+                ),
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search),
+            hintText: t('Search this section', 'ابحث في هذا القسم'),
+          ),
+          onChanged: (value) => setState(() => sectionSearch = value),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton.icon(
+            onPressed: addQuestion,
+            icon: const Icon(Icons.add),
+            label: Text(t('Add question', 'إضافة سؤال')),
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final question in visibleQuestions)
+          Card(
+            child: ListTile(
+              selected: current?['id'] == question['id'],
+              leading: const Icon(Icons.drag_indicator),
+              title: Text(
+                s(question[ar ? 'label_ar' : 'label_en']).isEmpty
+                    ? t('Untitled question', 'سؤال بلا عنوان')
+                    : s(question[ar ? 'label_ar' : 'label_en']),
+              ),
+              subtitle: Text(s(question['type'])),
+              onTap: () => setState(() => selected = indexOfQuestion(question)),
+            ),
+          ),
+        if (visibleQuestions.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              t(
+                'No questions in this group yet.',
+                'لا توجد أسئلة في هذه المجموعة بعد.',
+              ),
+            ),
+          ),
+        if (current != null &&
+            visibleQuestions.any(
+              (question) => question['id'] == current!['id'],
+            ))
+          Card(child: SizedBox(height: 620, child: questionEditor())),
+      ],
+    );
+    if (compact) {
+      return Column(
+        children: [
+          SizedBox(height: 220, child: sidebar),
+          Expanded(child: questionsPane),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(width: width >= 1150 ? 300 : 245, child: sidebar),
+        Expanded(child: questionsPane),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -2685,10 +2941,12 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
             onPressed: leave,
             icon: const Icon(Icons.arrow_back),
           ),
-          leadingWidth: compact && !mobilePreview && !mobileQuestionList
-              ? 96
-              : null,
-          title: Text(t('Form builder', 'محرر النماذج')),
+          leadingWidth: compact ? 48 : null,
+          title: Text(
+            t('Form builder', 'محرر النماذج'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(48),
             child: SingleChildScrollView(
@@ -2736,7 +2994,10 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
             ),
           ),
           actions: [
-            if (compact && !mobilePreview && !mobileQuestionList)
+            if (compact &&
+                width >= 360 &&
+                !mobilePreview &&
+                !mobileQuestionList)
               IconButton(
                 tooltip: t('Questions', 'الأسئلة'),
                 onPressed: () => setState(() => mobileQuestionList = true),
@@ -2754,14 +3015,15 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                 onPressed: redoHistory.isNotEmpty ? redo : null,
                 icon: const Icon(Icons.redo),
               ),
-            IconButton(
-              tooltip: t(
-                'Import verified form JSON',
-                'استيراد JSON موثق للنموذج',
+            if (!compact)
+              IconButton(
+                tooltip: t(
+                  'Import verified form JSON',
+                  'استيراد JSON موثق للنموذج',
+                ),
+                onPressed: saving ? null : importVerifiedLegacyForm,
+                icon: const Icon(Icons.file_open_outlined),
               ),
-              onPressed: saving ? null : importVerifiedLegacyForm,
-              icon: const Icon(Icons.file_open_outlined),
-            ),
             if (!wide)
               IconButton(
                 tooltip: mobilePreview
@@ -2813,6 +3075,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                   if (value == 'undo') undo();
                   if (value == 'redo') redo();
                   if (value == 'save') saveDraft();
+                  if (value == 'import') importVerifiedLegacyForm();
                   if (value == 'settings') setState(() => activeTab = 1);
                   if (value == 'preview-tab') setState(() => activeTab = 2);
                   if (value == 'publish-tab') setState(() => activeTab = 3);
@@ -2846,6 +3109,15 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                       saving
                           ? t('Saving…', 'جارٍ الحفظ…')
                           : t('Save draft', 'حفظ المسودة'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'import',
+                    child: Text(
+                      t(
+                        'Import verified form JSON',
+                        'استيراد JSON موثق للنموذج',
+                      ),
                     ),
                   ),
                   if (showPublish)
@@ -2920,1132 +3192,7 @@ class _FormBuilderPageState extends State<FormBuilderPage> {
                   ? Padding(padding: const EdgeInsets.all(12), child: preview())
                   : activeTab == 3
                   ? publishAndShareTab()
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (mobilePreview && !wide)
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: preview(),
-                            ),
-                          ),
-                        if (compact && !mobilePreview && mobileQuestionList)
-                          Expanded(
-                            child: Card(
-                              margin: const EdgeInsets.all(10),
-                              child: Column(
-                                children: [
-                                  ListTile(
-                                    title: Text(t('Questions', 'الأسئلة')),
-                                    trailing: IconButton(
-                                      tooltip: t(
-                                        'Form settings',
-                                        'إعدادات النموذج',
-                                      ),
-                                      icon: const Icon(Icons.tune),
-                                      onPressed: () => setState(
-                                        () => mobileQuestionList = false,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: ReorderableListView.builder(
-                                      padding: const EdgeInsets.all(8),
-                                      itemCount: questions.length,
-                                      onReorderItem: (from, to) {
-                                        setState(() {
-                                          final item = questions.removeAt(from);
-                                          questions.insert(to, item);
-                                          selected = to;
-                                        });
-                                        changed();
-                                      },
-                                      itemBuilder: (context, index) {
-                                        final item = questions[index];
-                                        final title = s(
-                                          item[ar ? 'label_ar' : 'label_en'],
-                                        );
-                                        return ListTile(
-                                          key: ValueKey(
-                                            'compact-question-${item['id']}',
-                                          ),
-                                          leading: const Icon(
-                                            Icons.drag_indicator,
-                                          ),
-                                          title: Text(
-                                            title.isEmpty
-                                                ? t(
-                                                    'Untitled question',
-                                                    'سؤال بلا عنوان',
-                                                  )
-                                                : title,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          subtitle: Text(s(item['type'])),
-                                          onTap: () => setState(() {
-                                            selected = index;
-                                            mobileQuestionList = false;
-                                          }),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        FilledButton.icon(
-                                          onPressed: addQuestion,
-                                          icon: const Icon(Icons.add),
-                                          label: Text(
-                                            t('Add question', 'إضافة سؤال'),
-                                          ),
-                                        ),
-                                        PopupMenuButton<String>(
-                                          onSelected: addMappedQuestion,
-                                          itemBuilder: (_) => [
-                                            for (final entry
-                                                in <String, List<String>>{
-                                                  'full_name': [
-                                                    'Full name',
-                                                    'الاسم الكامل',
-                                                  ],
-                                                  'arabic_name': [
-                                                    'Name in Arabic',
-                                                    'الاسم بالعربية',
-                                                  ],
-                                                  'birth_date': [
-                                                    'Date of birth',
-                                                    'تاريخ الميلاد',
-                                                  ],
-                                                  'phone': ['Phone', 'الهاتف'],
-                                                  'email': [
-                                                    'Email',
-                                                    'البريد الإلكتروني',
-                                                  ],
-                                                  'residence': [
-                                                    'Residence',
-                                                    'مكان السكن',
-                                                  ],
-                                                  'department': [
-                                                    'Department',
-                                                    'القسم',
-                                                  ],
-                                                  'position': [
-                                                    'Position',
-                                                    'الوظيفة',
-                                                  ],
-                                                  'education': [
-                                                    'Education',
-                                                    'التعليم',
-                                                  ],
-                                                  'experience': [
-                                                    'Experience',
-                                                    'الخبرة',
-                                                  ],
-                                                  'employment_status': [
-                                                    'Employment status',
-                                                    'الوضع الوظيفي',
-                                                  ],
-                                                  'expected_salary': [
-                                                    'Expected salary',
-                                                    'الراتب المتوقع',
-                                                  ],
-                                                  'cv': [
-                                                    'Resume / CV',
-                                                    'السيرة الذاتية',
-                                                  ],
-                                                  'documents': [
-                                                    'Other documents',
-                                                    'مستندات أخرى',
-                                                  ],
-                                                }.entries)
-                                              PopupMenuItem(
-                                                value: entry.key,
-                                                child: Text(
-                                                  t(
-                                                    entry.value[0],
-                                                    entry.value[1],
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                          child: OutlinedButton.icon(
-                                            onPressed: null,
-                                            icon: const Icon(
-                                              Icons.person_add_alt_1_outlined,
-                                            ),
-                                            label: Text(
-                                              t(
-                                                'Add ready HR field',
-                                                'إضافة حقل توظيف جاهز',
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        if ((!mobilePreview || wide) &&
-                            !(compact && mobileQuestionList)) ...[
-                          if (!compact)
-                            SizedBox(
-                              width: wide ? 265 : 230,
-                              child: Card(
-                                margin: const EdgeInsets.all(10),
-                                child: Column(
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: DropdownButtonFormField<String>(
-                                        isExpanded: true,
-                                        initialValue: s(draft['language']),
-                                        decoration: InputDecoration(
-                                          labelText: t(
-                                            'Form language',
-                                            'لغة النموذج',
-                                          ),
-                                        ),
-                                        items: [
-                                          DropdownMenuItem(
-                                            value: 'both',
-                                            child: Text(
-                                              t(
-                                                'Arabic and English',
-                                                'العربية والإنجليزية',
-                                              ),
-                                            ),
-                                          ),
-                                          const DropdownMenuItem(
-                                            value: 'ar',
-                                            child: Text('العربية'),
-                                          ),
-                                          const DropdownMenuItem(
-                                            value: 'en',
-                                            child: Text('English'),
-                                          ),
-                                        ],
-                                        onChanged: (v) {
-                                          if (v != null) {
-                                            setState(
-                                              () => draft['language'] = v,
-                                            );
-                                            changed();
-                                          }
-                                        },
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: ReorderableListView.builder(
-                                        padding: const EdgeInsets.all(8),
-                                        itemCount: questions.length,
-                                        onReorderItem: (from, to) {
-                                          setState(() {
-                                            final q = questions.removeAt(from);
-                                            questions.insert(to, q);
-                                            selected = to;
-                                          });
-                                          changed();
-                                        },
-                                        itemBuilder: (context, index) {
-                                          final q = questions[index];
-                                          return ListTile(
-                                            key: ValueKey(q['id']),
-                                            selected: index == selected,
-                                            leading: const Icon(
-                                              Icons.drag_indicator,
-                                            ),
-                                            title: Text(
-                                              s(
-                                                    q[ar
-                                                        ? 'label_ar'
-                                                        : 'label_en'],
-                                                  ).isEmpty
-                                                  ? t(
-                                                      'Untitled question',
-                                                      'سؤال بلا عنوان',
-                                                    )
-                                                  : s(
-                                                      q[ar
-                                                          ? 'label_ar'
-                                                          : 'label_en'],
-                                                    ),
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            subtitle: Text(s(q['type'])),
-                                            onTap: () => setState(
-                                              () => selected = index,
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          FilledButton.icon(
-                                            onPressed: addQuestion,
-                                            icon: const Icon(Icons.add),
-                                            label: Text(
-                                              t('Add question', 'إضافة سؤال'),
-                                            ),
-                                          ),
-                                          PopupMenuButton<String>(
-                                            onSelected: addMappedQuestion,
-                                            itemBuilder: (_) => [
-                                              for (final entry
-                                                  in <String, List<String>>{
-                                                    'full_name': [
-                                                      'Full name',
-                                                      'الاسم الكامل',
-                                                    ],
-                                                    'arabic_name': [
-                                                      'Name in Arabic',
-                                                      'الاسم بالعربية',
-                                                    ],
-                                                    'birth_date': [
-                                                      'Date of birth',
-                                                      'تاريخ الميلاد',
-                                                    ],
-                                                    'phone': [
-                                                      'Phone',
-                                                      'الهاتف',
-                                                    ],
-                                                    'email': [
-                                                      'Email',
-                                                      'البريد الإلكتروني',
-                                                    ],
-                                                    'residence': [
-                                                      'Residence',
-                                                      'مكان السكن',
-                                                    ],
-                                                    'department': [
-                                                      'Department',
-                                                      'القسم',
-                                                    ],
-                                                    'position': [
-                                                      'Position',
-                                                      'الوظيفة',
-                                                    ],
-                                                    'education': [
-                                                      'Education',
-                                                      'التعليم',
-                                                    ],
-                                                    'experience': [
-                                                      'Experience',
-                                                      'الخبرة',
-                                                    ],
-                                                    'employment_status': [
-                                                      'Employment status',
-                                                      'الوضع الوظيفي',
-                                                    ],
-                                                    'expected_salary': [
-                                                      'Expected salary',
-                                                      'الراتب المتوقع',
-                                                    ],
-                                                    'cv': [
-                                                      'Resume / CV',
-                                                      'السيرة الذاتية',
-                                                    ],
-                                                    'documents': [
-                                                      'Other documents',
-                                                      'مستندات أخرى',
-                                                    ],
-                                                  }.entries)
-                                                PopupMenuItem(
-                                                  value: entry.key,
-                                                  child: Text(
-                                                    t(
-                                                      entry.value[0],
-                                                      entry.value[1],
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                            child: OutlinedButton.icon(
-                                              onPressed: null,
-                                              icon: const Icon(
-                                                Icons.person_add_alt_1_outlined,
-                                              ),
-                                              label: Text(
-                                                t(
-                                                  'Add ready HR field',
-                                                  'إضافة حقل توظيف جاهز',
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          Expanded(
-                            flex: wide ? 4 : 5,
-                            child: ListView(
-                              padding: const EdgeInsets.all(16),
-                              children: [
-                                Card(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: Column(
-                                      children: [
-                                        if (draft['language'] != 'ar')
-                                          field(
-                                            t(
-                                              'Form title in English',
-                                              'عنوان النموذج بالإنجليزية',
-                                            ),
-                                            titleEn,
-                                            onChanged: (v) =>
-                                                draft['title_en'] = v,
-                                          ),
-                                        if (draft['language'] != 'en')
-                                          field(
-                                            t(
-                                              'Form title in Arabic',
-                                              'عنوان النموذج بالعربية',
-                                            ),
-                                            titleAr,
-                                            onChanged: (v) =>
-                                                draft['title_ar'] = v,
-                                          ),
-                                        imageUrlField(
-                                          draft,
-                                          'image_url',
-                                          t('Header image', 'صورة رأس النموذج'),
-                                        ),
-                                        if (draft['language'] != 'ar')
-                                          field(
-                                            t(
-                                              'Introduction in English',
-                                              'المقدمة بالإنجليزية',
-                                            ),
-                                            descriptionEn,
-                                            lines: 2,
-                                            onChanged: (v) =>
-                                                draft['description_en'] = v,
-                                          ),
-                                        if (draft['language'] != 'en')
-                                          field(
-                                            t(
-                                              'Introduction in Arabic',
-                                              'المقدمة بالعربية',
-                                            ),
-                                            descriptionAr,
-                                            lines: 2,
-                                            onChanged: (v) =>
-                                                draft['description_ar'] = v,
-                                          ),
-                                        if (draft['language'] != 'ar')
-                                          field(
-                                            t(
-                                              'Privacy notice in English',
-                                              'إشعار الخصوصية بالإنجليزية',
-                                            ),
-                                            privacyEn,
-                                            lines: 3,
-                                            onChanged: (v) =>
-                                                draft['privacy_en'] = v,
-                                          ),
-                                        if (draft['language'] != 'en')
-                                          field(
-                                            t(
-                                              'Privacy notice in Arabic',
-                                              'إشعار الخصوصية بالعربية',
-                                            ),
-                                            privacyAr,
-                                            lines: 3,
-                                            onChanged: (v) =>
-                                                draft['privacy_ar'] = v,
-                                          ),
-                                        ListTile(
-                                          contentPadding: EdgeInsets.zero,
-                                          title: Text(
-                                            t(
-                                              'Application deadline',
-                                              'آخر موعد لاستقبال الطلبات',
-                                            ),
-                                          ),
-                                          subtitle: Text(
-                                            s(draft['expires_at']).isEmpty
-                                                ? t(
-                                                    'No deadline',
-                                                    'بدون موعد نهائي',
-                                                  )
-                                                : s(
-                                                    draft['expires_at'],
-                                                  ).split('T').first,
-                                          ),
-                                          trailing: Wrap(
-                                            children: [
-                                              IconButton(
-                                                tooltip: t(
-                                                  'Set deadline',
-                                                  'تحديد الموعد',
-                                                ),
-                                                icon: const Icon(
-                                                  Icons.event_outlined,
-                                                ),
-                                                onPressed: () async {
-                                                  final today = DateTime.now();
-                                                  final existing =
-                                                      DateTime.tryParse(
-                                                        s(draft['expires_at']),
-                                                      );
-                                                  final initial =
-                                                      existing == null ||
-                                                          existing.isBefore(
-                                                            today,
-                                                          )
-                                                      ? today
-                                                      : existing;
-                                                  final value =
-                                                      await showDatePicker(
-                                                        context: context,
-                                                        initialDate: initial,
-                                                        firstDate: DateTime(
-                                                          today.year,
-                                                          today.month,
-                                                          today.day,
-                                                        ),
-                                                        lastDate: DateTime(
-                                                          today.year + 5,
-                                                        ),
-                                                      );
-                                                  if (value != null) {
-                                                    setState(
-                                                      () => draft['expires_at'] =
-                                                          '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}T23:59:59.000Z',
-                                                    );
-                                                    changed();
-                                                  }
-                                                },
-                                              ),
-                                              if (s(
-                                                draft['expires_at'],
-                                              ).isNotEmpty)
-                                                IconButton(
-                                                  tooltip: t(
-                                                    'Clear deadline',
-                                                    'إزالة الموعد',
-                                                  ),
-                                                  icon: const Icon(Icons.close),
-                                                  onPressed: () {
-                                                    setState(
-                                                      () => draft.remove(
-                                                        'expires_at',
-                                                      ),
-                                                    );
-                                                    changed();
-                                                  },
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (sections.isNotEmpty) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    t('Applicant flow', 'مسار المتقدم'),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Card(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(8),
-                                      child: Column(
-                                        children: [
-                                          ListTile(
-                                            selected:
-                                                selectedSection == '__shared__',
-                                            leading: const Icon(
-                                              Icons.people_outline,
-                                            ),
-                                            title: Text(
-                                              t(
-                                                'Shared information',
-                                                'المعلومات المشتركة',
-                                              ),
-                                            ),
-                                            trailing: Chip(
-                                              label: Text(
-                                                '${sectionCount('__shared__')}',
-                                              ),
-                                            ),
-                                            onTap: () => setState(() {
-                                              selectedSection = '__shared__';
-                                              final matches = visibleQuestions;
-                                              selected = matches.isEmpty
-                                                  ? -1
-                                                  : indexOfQuestion(
-                                                      matches.first,
-                                                    );
-                                            }),
-                                          ),
-                                          for (
-                                            var i = 0;
-                                            i < sections.length;
-                                            i++
-                                          )
-                                            ListTile(
-                                              selected:
-                                                  selectedSection ==
-                                                  s(sections[i]['id']),
-                                              leading: const Icon(
-                                                Icons.work_outline,
-                                              ),
-                                              title: Text(
-                                                sectionTitle(sections[i]),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                              trailing: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Chip(
-                                                    label: Text(
-                                                      '${sectionCount(s(sections[i]['id']))}',
-                                                    ),
-                                                  ),
-                                                  PopupMenuButton<String>(
-                                                    tooltip: t(
-                                                      'Section actions',
-                                                      'إجراءات القسم',
-                                                    ),
-                                                    onSelected: (action) {
-                                                      if (action == 'rename')
-                                                        renameJob(i);
-                                                      if (action == 'duplicate')
-                                                        duplicateJob(i);
-                                                      if (action == 'remove')
-                                                        removeJob(i);
-                                                    },
-                                                    itemBuilder: (_) => [
-                                                      PopupMenuItem(
-                                                        value: 'rename',
-                                                        child: Text(
-                                                          t(
-                                                            'Rename',
-                                                            'إعادة التسمية',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      PopupMenuItem(
-                                                        value: 'duplicate',
-                                                        child: Text(
-                                                          t(
-                                                            'Duplicate',
-                                                            'إنشاء نسخة',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      PopupMenuItem(
-                                                        value: 'remove',
-                                                        child: Text(
-                                                          t('Remove', 'حذف'),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ),
-                                              onTap: () => setState(() {
-                                                selectedSection = s(
-                                                  sections[i]['id'],
-                                                );
-                                                final matches =
-                                                    visibleQuestions;
-                                                selected = matches.isEmpty
-                                                    ? -1
-                                                    : indexOfQuestion(
-                                                        matches.first,
-                                                      );
-                                              }),
-                                            ),
-                                          Align(
-                                            alignment: AlignmentDirectional
-                                                .centerStart,
-                                            child: TextButton.icon(
-                                              onPressed: addJob,
-                                              icon: const Icon(
-                                                Icons.add_business_outlined,
-                                              ),
-                                              label: Text(
-                                                t('Add job', 'إضافة وظيفة'),
-                                              ),
-                                            ),
-                                          ),
-                                          ListTile(
-                                            leading: const Icon(
-                                              Icons.attach_file_outlined,
-                                            ),
-                                            title: Text(
-                                              t(
-                                                'Salary and attachments',
-                                                'الراتب والمرفقات',
-                                              ),
-                                            ),
-                                            trailing: Chip(
-                                              label: Text(
-                                                '${questions.where((q) => ['attachment', 'attachments', 'file'].contains(s(q['type'])) || s(q['field_key']) == 'expected_salary').length}',
-                                              ),
-                                            ),
-                                            onTap: () => setState(() {
-                                              selectedSection = '__final__';
-                                              final matches = visibleQuestions;
-                                              selected = matches.isEmpty
-                                                  ? -1
-                                                  : indexOfQuestion(
-                                                      matches.first,
-                                                    );
-                                            }),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ] else ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    t('Questions', 'الأسئلة'),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                ],
-                                if (sections.isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    selectedSection == '__shared__'
-                                        ? t(
-                                            'Shared information',
-                                            'المعلومات المشتركة',
-                                          )
-                                        : selectedSection == '__final__'
-                                        ? t(
-                                            'Salary and attachments',
-                                            'الراتب والمرفقات',
-                                          )
-                                        : selectedSection == '__all__'
-                                        ? t('All questions', 'كل الأسئلة')
-                                        : (sections
-                                                  .where(
-                                                    (section) =>
-                                                        s(section['id']) ==
-                                                        selectedSection,
-                                                  )
-                                                  .isEmpty
-                                              ? t('Questions', 'الأسئلة')
-                                              : sectionTitle(
-                                                  sections.firstWhere(
-                                                    (section) =>
-                                                        s(section['id']) ==
-                                                        selectedSection,
-                                                  ),
-                                                )),
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.search),
-                                      hintText: t(
-                                        'Search this section',
-                                        'ابحث في أسئلة هذا القسم',
-                                      ),
-                                    ),
-                                    onChanged: (value) =>
-                                        setState(() => sectionSearch = value),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: OutlinedButton.icon(
-                                          onPressed: addQuestion,
-                                          icon: const Icon(Icons.add),
-                                          label: Text(
-                                            t('Add question', 'إضافة سؤال'),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      PopupMenuButton<String>(
-                                        tooltip: t(
-                                          'Ready questions',
-                                          'أسئلة جاهزة',
-                                        ),
-                                        onSelected: addMappedQuestion,
-                                        itemBuilder: (_) => [
-                                          for (final entry
-                                              in <String, List<String>>{
-                                                'full_name': [
-                                                  'Full name',
-                                                  'الاسم الكامل',
-                                                ],
-                                                'phone': [
-                                                  'Phone number',
-                                                  'رقم الهاتف',
-                                                ],
-                                                'email': [
-                                                  'Email address',
-                                                  'البريد الإلكتروني',
-                                                ],
-                                                'residence': [
-                                                  'Residence',
-                                                  'مكان السكن',
-                                                ],
-                                                'expected_salary': [
-                                                  'Expected salary',
-                                                  'الراتب المتوقع',
-                                                ],
-                                                'cv': [
-                                                  'Resume / CV',
-                                                  'السيرة الذاتية',
-                                                ],
-                                              }.entries)
-                                            PopupMenuItem(
-                                              value: entry.key,
-                                              child: Text(
-                                                t(
-                                                  entry.value[0],
-                                                  entry.value[1],
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                        child: OutlinedButton.icon(
-                                          onPressed: null,
-                                          icon: const Icon(
-                                            Icons.library_add_outlined,
-                                          ),
-                                          label: Text(
-                                            t('Ready questions', 'أسئلة جاهزة'),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 10),
-                                  for (final q in visibleQuestions)
-                                    Card(
-                                      key: ValueKey(
-                                        'section-question-${q['id']}',
-                                      ),
-                                      child: ListTile(
-                                        leading: CircleAvatar(
-                                          radius: 16,
-                                          child: Text(
-                                            '${indexOfQuestion(q) + 1}'.padLeft(
-                                              2,
-                                              '0',
-                                            ),
-                                          ),
-                                        ),
-                                        title: Text(
-                                          s(
-                                                q[ar ? 'label_ar' : 'label_en'],
-                                              ).isEmpty
-                                              ? t(
-                                                  'Untitled question',
-                                                  'سؤال بلا عنوان',
-                                                )
-                                              : s(
-                                                  q[ar
-                                                      ? 'label_ar'
-                                                      : 'label_en'],
-                                                ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        subtitle: Text(
-                                          '${s(q['type'])}${q['required'] == true ? ' · ${t('Required', 'إلزامي')}' : ''}',
-                                        ),
-                                        trailing: IconButton(
-                                          icon: const Icon(Icons.edit_outlined),
-                                          onPressed: () => setState(
-                                            () => selected = indexOfQuestion(q),
-                                          ),
-                                        ),
-                                        onTap: () => setState(
-                                          () => selected = indexOfQuestion(q),
-                                        ),
-                                      ),
-                                    ),
-                                  if (visibleQuestions.isEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.all(22),
-                                      child: Text(
-                                        t(
-                                          'No questions in this section.',
-                                          'لا توجد أسئلة في هذا القسم.',
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                                if (sections.isNotEmpty)
-                                  ExpansionTile(
-                                    title: Text(
-                                      t(
-                                        'Advanced section routing',
-                                        'إعداد مسارات الأقسام المتقدمة',
-                                      ),
-                                    ),
-                                    children: [
-                                      for (var i = 0; i < sections.length; i++)
-                                        Card(
-                                          child: ExpansionTile(
-                                            title: Text(
-                                              s(
-                                                sections[i][ar
-                                                    ? 'title_ar'
-                                                    : 'title_en'],
-                                              ),
-                                            ),
-                                            trailing: Wrap(
-                                              spacing: 2,
-                                              children: [
-                                                IconButton(
-                                                  tooltip: t(
-                                                    'Move up',
-                                                    'تحريك لأعلى',
-                                                  ),
-                                                  onPressed: i == 0
-                                                      ? null
-                                                      : () =>
-                                                            moveSection(i, -1),
-                                                  icon: const Icon(
-                                                    Icons.keyboard_arrow_up,
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  tooltip: t(
-                                                    'Move down',
-                                                    'تحريك لأسفل',
-                                                  ),
-                                                  onPressed:
-                                                      i == sections.length - 1
-                                                      ? null
-                                                      : () => moveSection(i, 1),
-                                                  icon: const Icon(
-                                                    Icons.keyboard_arrow_down,
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  tooltip: t(
-                                                    'Duplicate section',
-                                                    'نسخ القسم',
-                                                  ),
-                                                  onPressed: () =>
-                                                      duplicateSection(i),
-                                                  icon: const Icon(
-                                                    Icons.copy_outlined,
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  tooltip: t(
-                                                    'Remove section',
-                                                    'حذف القسم',
-                                                  ),
-                                                  onPressed: () =>
-                                                      removeSection(i),
-                                                  icon: const Icon(
-                                                    Icons.delete_outline,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            children: [
-                                              if (draft['language'] != 'ar')
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 12,
-                                                      ),
-                                                  child: TextFormField(
-                                                    initialValue: s(
-                                                      sections[i]['title_en'],
-                                                    ),
-                                                    decoration: InputDecoration(
-                                                      labelText: t(
-                                                        'Section title in English',
-                                                        'عنوان القسم بالإنجليزية',
-                                                      ),
-                                                    ),
-                                                    onChanged: (v) {
-                                                      sections[i]['title_en'] =
-                                                          v;
-                                                      changed();
-                                                    },
-                                                  ),
-                                                ),
-                                              if (draft['language'] != 'en')
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 12,
-                                                      ),
-                                                  child: TextFormField(
-                                                    initialValue: s(
-                                                      sections[i]['title_ar'],
-                                                    ),
-                                                    decoration: InputDecoration(
-                                                      labelText: t(
-                                                        'Section title in Arabic',
-                                                        'عنوان القسم بالعربية',
-                                                      ),
-                                                    ),
-                                                    onChanged: (v) {
-                                                      sections[i]['title_ar'] =
-                                                          v;
-                                                      changed();
-                                                    },
-                                                  ),
-                                                ),
-                                              if (draft['language'] != 'ar')
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 12,
-                                                      ),
-                                                  child: TextFormField(
-                                                    initialValue: s(
-                                                      sections[i]['description_en'],
-                                                    ),
-                                                    decoration: InputDecoration(
-                                                      labelText: t(
-                                                        'Instructions in English',
-                                                        'التعليمات بالإنجليزية',
-                                                      ),
-                                                    ),
-                                                    onChanged: (v) {
-                                                      sections[i]['description_en'] =
-                                                          v;
-                                                      changed();
-                                                    },
-                                                  ),
-                                                ),
-                                              if (draft['language'] != 'en')
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 12,
-                                                      ),
-                                                  child: TextFormField(
-                                                    initialValue: s(
-                                                      sections[i]['description_ar'],
-                                                    ),
-                                                    maxLines: 2,
-                                                    decoration: InputDecoration(
-                                                      labelText: t(
-                                                        'Instructions in Arabic',
-                                                        'التعليمات بالعربية',
-                                                      ),
-                                                    ),
-                                                    onChanged: (v) {
-                                                      sections[i]['description_ar'] =
-                                                          v;
-                                                      changed();
-                                                    },
-                                                  ),
-                                                ),
-                                              imageUrlField(
-                                                sections[i],
-                                                'image_url',
-                                                t(
-                                                  'Section image',
-                                                  'صورة القسم',
-                                                ),
-                                              ),
-                                              SwitchListTile(
-                                                contentPadding: EdgeInsets.zero,
-                                                title: Text(
-                                                  t(
-                                                    'Submit after this section',
-                                                    'إرسال الطلب بعد هذا القسم',
-                                                  ),
-                                                ),
-                                                value:
-                                                    sections[i]['terminal'] ==
-                                                    true,
-                                                onChanged: (value) {
-                                                  if (value) {
-                                                    sections[i]['terminal'] =
-                                                        true;
-                                                  } else {
-                                                    sections[i].remove(
-                                                      'terminal',
-                                                    );
-                                                  }
-                                                  changed();
-                                                },
-                                              ),
-                                              transitionEditor(i),
-                                            ],
-                                          ),
-                                        ),
-                                      OutlinedButton.icon(
-                                        onPressed: addSection,
-                                        icon: const Icon(Icons.add),
-                                        label: Text(
-                                          t(
-                                            'Add page or section',
-                                            'إضافة صفحة أو قسم',
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                if (current != null &&
-                                    sectionEditing &&
-                                    visibleQuestions.any(
-                                      (q) => q['id'] == current!['id'],
-                                    )) ...[
-                                  const SizedBox(height: 8),
-                                  Card(
-                                    child: SizedBox(
-                                      height: 620,
-                                      child: questionEditor(),
-                                    ),
-                                  ),
-                                ],
-                                if (current != null && !sectionEditing) ...[
-                                  const SizedBox(height: 8),
-                                  Card(
-                                    child: SizedBox(
-                                      height: 620,
-                                      child: questionEditor(),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                  : questionsAndJobsTab(),
             ),
           ],
         ),

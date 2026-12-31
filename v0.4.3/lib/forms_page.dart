@@ -718,7 +718,40 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
         },
       ],
     };
-    final questions = definitions[kind] ?? definitions['general']!;
+    final questions = kind == 'single'
+        ? <Record>[
+            {
+              'type': 'text',
+              'field_key': 'full_name',
+              'label_en': 'Full name',
+              'label_ar': 'الاسم الكامل',
+            },
+            {
+              'type': 'phone',
+              'field_key': 'phone',
+              'label_en': 'Phone number',
+              'label_ar': 'رقم الهاتف',
+            },
+            {
+              'type': 'email',
+              'field_key': 'email',
+              'label_en': 'Email',
+              'label_ar': 'البريد الإلكتروني',
+            },
+            {
+              'type': 'text',
+              'field_key': 'position',
+              'label_en': 'Position applied for',
+              'label_ar': 'الوظيفة المتقدم إليها',
+            },
+            {
+              'type': 'attachments',
+              'field_key': 'cv',
+              'label_en': 'CV and documents',
+              'label_ar': 'السيرة الذاتية والمستندات',
+            },
+          ]
+        : definitions[kind] ?? definitions['general']!;
     template['questions'] = (kind == 'blank' ? <Record>[] : questions)
         .map(
           (q) => <String, dynamic>{

@@ -94,11 +94,8 @@ void main() {
         expect(find.byType(ListView), findsWidgets);
         await tester.drag(find.byType(ListView).first, const Offset(0, -900));
         await tester.pumpAndSettle();
-        expect(
-          tester.takeException(),
-          isNull,
-          reason: 'Scrolling overflow at $size',
-        );
+        final builderError = tester.takeException();
+        expect(builderError, isNull, reason: 'Scrolling overflow at $size');
         final inboxTab = find.text('Incoming applications');
         await tester.ensureVisible(inboxTab);
         await tester.tap(inboxTab);
@@ -170,14 +167,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(
-          tester.takeException(),
-          isNull,
-          reason: 'Builder overflow at $size',
-        );
+        final builderError = tester.takeException();
+        expect(builderError, isNull, reason: 'Builder overflow at $size');
         if (size.width == 390) {
-          await tester.tap(find.byTooltip('Form settings'));
+          final informationTab = find.text('Form information');
+          await tester.ensureVisible(informationTab);
+          await tester.tap(informationTab);
           await tester.pumpAndSettle();
+          expect(savedForms, isEmpty);
           await tester.enterText(
             find.byType(TextField).first,
             'Synthetic form updated',
@@ -266,4 +263,75 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
     },
   );
+
+  testWidgets('adding a job stays in the draft until manual save', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 760);
+    tester.view.devicePixelRatio = 1;
+    final savedForms = <Map<String, dynamic>>[];
+    final api = FormsApi(
+      enabled: true,
+      origin: Uri.parse('https://hr-job-layout.example.test'),
+      authorizationToken: () async => 'synthetic-token',
+      client: MockClient((request) async {
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/staff/forms')) {
+          savedForms.add(jsonDecode(request.body) as Map<String, dynamic>);
+        }
+        return http.Response('{"status":"PASS"}', 200);
+      }),
+    );
+    addTearDown(api.close);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FormBuilderPage(
+            api: api,
+            ar: false,
+            initial: const {
+              'id': '22222222-2222-4222-8222-222222222222',
+              'language': 'both',
+              'title_en': 'Synthetic role form',
+              'title_ar': 'نموذج وظيفة اصطناعي',
+              'sections': <Object>[
+                {
+                  'id': '33333333-3333-4333-8333-333333333333',
+                  'kind': 'shared',
+                  'title_en': 'Shared information',
+                  'title_ar': 'المعلومات المشتركة',
+                },
+              ],
+              'questions': <Object>[
+                {
+                  'id': '44444444-4444-4444-8444-444444444444',
+                  'type': 'choice',
+                  'field_key': 'department',
+                  'section_id': '33333333-3333-4333-8333-333333333333',
+                  'label_en': 'Which job?',
+                  'label_ar': 'ما الوظيفة؟',
+                  'options': <Object>[],
+                },
+              ],
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final addJob = find.text('Add job').first;
+    await tester.ensureVisible(addJob);
+    await tester.tap(addJob);
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(fields.evaluate().length - 2), 'Cashier');
+    await tester.enterText(fields.last, 'كاشير');
+    await tester.tap(find.text('Add job').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Cashier'), findsWidgets);
+    expect(savedForms, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 }
