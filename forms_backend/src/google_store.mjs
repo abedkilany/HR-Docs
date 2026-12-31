@@ -5,6 +5,24 @@ export class GoogleWorkspaceStore {
   constructor({ clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId, fetchImpl = fetch, now = () => Date.now() }) {
     this.clientId = clientId; this.clientSecret = clientSecret; this.refreshToken = refreshToken; this.rootFolderId = rootFolderId; this.spreadsheetId = spreadsheetId; this.fetch = fetchImpl; this.now = now; this.token = null; this.tokenUntil = 0; this.refreshing = null; this.serial = Promise.resolve();
   }
+  async encodeJsonCell(value) {
+    const json = JSON.stringify(value);
+    if (json.length < 48_000) return json;
+    const bytes = new TextEncoder().encode(json);
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < compressed.length; offset += 0x8000) binary += String.fromCharCode(...compressed.subarray(offset, offset + 0x8000));
+    const encoded = `gzip:${btoa(binary)}`;
+    if (encoded.length >= 50_000) throw new HttpError(413, 'FORM_RECORD_TOO_LARGE');
+    return encoded;
+  }
+  async decodeJsonCell(value) {
+    if (typeof value !== 'string' || !value.startsWith('gzip:')) return JSON.parse(value);
+    const binary = atob(value.slice(5)), bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return JSON.parse(await new Response(stream).text());
+  }
   static async fromEnvironment() {
     const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID, clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET, refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN, rootFolderId = process.env.HR_FORMS_APPLICANTS_FOLDER_ID, spreadsheetId = process.env.HR_FORMS_DATABASE_SPREADSHEET_ID;
     if (![clientId, clientSecret, refreshToken, rootFolderId, spreadsheetId].every(Boolean)) throw new Error('GOOGLE_OAUTH_CONFIGURATION_REQUIRED');
@@ -45,13 +63,13 @@ export class GoogleWorkspaceStore {
     const [forms, versions, requests, submissions] = await Promise.all(['Forms','Versions','Requests','Submissions'].map(tab => this.rows(tab)));
     const drafts = new Map();
     for (const row of forms.slice(1).filter(r => r.some(value => value !== undefined && value !== ''))) {
-      try { const form = JSON.parse(row[1]); validateForm(form); if (row[0] !== form.id || drafts.has(form.id)) throw new Error(); drafts.set(form.id, form); }
+      try { const form = await this.decodeJsonCell(row[1]); validateForm(form); if (row[0] !== form.id || drafts.has(form.id)) throw new Error(); drafts.set(form.id, form); }
       catch { throw new HttpError(503, 'DATABASE_FORM_RECORD_INVALID'); }
     }
     const active = new Map(), published = new Set();
     for (const row of versions.slice(1).filter(r => r.some(value => value !== undefined && value !== ''))) {
       try {
-        const publication = JSON.parse(row[3]);
+        const publication = await this.decodeJsonCell(row[3]);
         if (!row[0] || !row[1] || !['true','false'].includes(row[2]) || publication.form_id !== row[0] || publication.version_id !== row[1] || publication.active !== (row[2] === 'true') || !publication.form || publication.form.id !== row[0]) throw new Error();
         validateForm(publication.form);
         if (published.has(row[1])) throw new Error(); published.add(row[1]);
@@ -70,7 +88,7 @@ export class GoogleWorkspaceStore {
     const submissionMap = new Map();
     for (const row of submissions.slice(1).filter(r => r[0])) {
       try {
-        const value = JSON.parse(row[4]);
+        const value = await this.decodeJsonCell(row[4]);
         if (submissionMap.has(row[0]) || value.id !== row[0] || value.reference !== row[1] || value.form_id !== row[2] || value.version_id !== row[3] || !Array.isArray(value.attachments) || typeof value.applicant_folder_id !== 'string' || !value.applicant_folder_id) throw new Error();
         const publication = versions.slice(1).find(v => v[0] === value.form_id && v[1] === value.version_id);
         const form = publication ? JSON.parse(publication[3]).form : value.form;
@@ -89,8 +107,8 @@ export class GoogleWorkspaceStore {
   async append(tab, values) { const name = encodeURIComponent(this.range(tab)); return this.call(`https://sheets.googleapis.com/v4/spreadsheets/${this.spreadsheetId}/values/${name}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { method: 'POST', body: JSON.stringify({ majorDimension: 'ROWS', values: [values] }) }); }
   async replace(tab, index, values) { const name = encodeURIComponent(`'${tab}'!A${index}:Z${index}`); return this.call(`https://sheets.googleapis.com/v4/spreadsheets/${this.spreadsheetId}/values/${name}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ majorDimension: 'ROWS', values: [values] }) }); }
   jsonRows(rows, keyIndex, valueIndex) { return rows.slice(1).filter(row => row[keyIndex]).map(row => ({ key: row[keyIndex], value: row[valueIndex], row })); }
-  async getDraft(formId) { const rows = await this.rows('Forms'); const found = rows.slice(1).find(r => r[0] === formId); return found ? JSON.parse(found[1]) : null; }
-  async saveDraft(form) { const rows = await this.rows('Forms'), i = rows.findIndex((r, n) => n > 0 && r[0] === form.id); const row = [form.id, JSON.stringify(form)]; if (i < 0) await this.append('Forms', row); else await this.replace('Forms', i + 1, row); }
+  async getDraft(formId) { const rows = await this.rows('Forms'); const found = rows.slice(1).find(r => r[0] === formId); return found ? this.decodeJsonCell(found[1]) : null; }
+  async saveDraft(form) { const rows = await this.rows('Forms'), i = rows.findIndex((r, n) => n > 0 && r[0] === form.id), encoded = await this.encodeJsonCell(form), row = [form.id, encoded]; if (i < 0) await this.append('Forms', row); else await this.replace('Forms', i + 1, row); const saved = await this.getDraft(form.id); if (!saved || JSON.stringify(saved) !== JSON.stringify(form)) throw new HttpError(503, 'FORM_DRAFT_WRITE_UNCONFIRMED'); return saved; }
   async permanentlyDeleteForm(formId) {
     const [forms, versions] = await Promise.all([this.rows('Forms'), this.rows('Versions')]);
     const ranges = [];
@@ -109,25 +127,25 @@ export class GoogleWorkspaceStore {
       throw new HttpError(503, 'FORM_DELETE_UNCONFIRMED');
     }
   }
-  async getVersion(formId, versionId) { const rows = await this.rows('Versions'); const row = rows.slice(1).find(r => r[0] === formId && r[1] === versionId); if (row?.[2] !== 'true') return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === versionId && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
-  async getPublication(formId) { const rows = await this.rows('Versions'), candidates = rows.slice(1).filter(r => r[0] === formId && r[2] === 'true'); if (candidates.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS'); const row = candidates[0]; if (!row) return null; try { const publication = JSON.parse(row[3]); return publication.form_id === formId && publication.version_id === row[1] && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
+  async getVersion(formId, versionId) { const rows = await this.rows('Versions'); const row = rows.slice(1).find(r => r[0] === formId && r[1] === versionId); if (row?.[2] !== 'true') return null; try { const publication = await this.decodeJsonCell(row[3]); return publication.form_id === formId && publication.version_id === versionId && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
+  async getPublication(formId) { const rows = await this.rows('Versions'), candidates = rows.slice(1).filter(r => r[0] === formId && r[2] === 'true'); if (candidates.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS'); const row = candidates[0]; if (!row) return null; try { const publication = await this.decodeJsonCell(row[3]); return publication.form_id === formId && publication.version_id === row[1] && publication.active === true ? publication : null; } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); } }
   async listForms() {
     const [drafts, versions, submissions] = await Promise.all(['Forms', 'Versions', 'Submissions'].map(tab => this.rows(tab)));
     const active = new Map(), latest = new Map(), counts = new Map();
-    for (const row of versions.slice(1)) if (row[0] && row[1]) { const publication = JSON.parse(row[3]); const prior = latest.get(row[0]); if (!prior || String(publication.published_at ?? '') > String(prior.published_at ?? '')) latest.set(row[0], publication); if (row[2] === 'true') active.set(row[0], publication); }
+    for (const row of versions.slice(1)) if (row[0] && row[1]) { const publication = await this.decodeJsonCell(row[3]); const prior = latest.get(row[0]); if (!prior || String(publication.published_at ?? '') > String(prior.published_at ?? '')) latest.set(row[0], publication); if (row[2] === 'true') active.set(row[0], publication); }
     for (const row of submissions.slice(1)) if (row[2]) counts.set(row[2], (counts.get(row[2]) ?? 0) + 1);
-    return drafts.slice(1).filter(r => r[0]).map(r => { const form = JSON.parse(r[1]), publication = active.get(r[0]), last = latest.get(r[0]); return { form_id: r[0], form, active: !!publication, version_id: publication?.version_id ?? null, submission_count: counts.get(r[0]) ?? 0, latest_published_at: last?.published_at ?? null, has_unpublished_changes: !!last && JSON.stringify(form) !== JSON.stringify(last.form), archived: form.archived === true, deleted: form.deleted === true }; });
+    return Promise.all(drafts.slice(1).filter(r => r[0]).map(async r => { const form = await this.decodeJsonCell(r[1]), publication = active.get(r[0]), last = latest.get(r[0]); return { form_id: r[0], form, active: !!publication, version_id: publication?.version_id ?? null, submission_count: counts.get(r[0]) ?? 0, latest_published_at: last?.published_at ?? null, has_unpublished_changes: !!last && JSON.stringify(form) !== JSON.stringify(last.form), archived: form.archived === true, deleted: form.deleted === true }; }));
   }
   async listVersions(formId) {
     const rows = await this.rows('Versions');
-    return rows.slice(1).filter(row => row[0] === formId && row[1]).map(row => JSON.parse(row[3])).sort((a,b) => String(b.published_at ?? '').localeCompare(String(a.published_at ?? '')));
+    return (await Promise.all(rows.slice(1).filter(row => row[0] === formId && row[1]).map(row => this.decodeJsonCell(row[3])))).sort((a,b) => String(b.published_at ?? '').localeCompare(String(a.published_at ?? '')));
   }
   async publish(pub) { await this.serialise(async () => {
     const rows = await this.rows('Versions'), active = rows.map((row,index)=>({row,index})).filter(x=>x.index>0&&x.row[0]===pub.form_id&&x.row[2]==='true');
     if (active.length>1) throw new HttpError(503,'MULTIPLE_ACTIVE_PUBLICATIONS');
     const data=[];
-    if(active.length){const previous=JSON.parse(active[0].row[3]);previous.active=false;const line=active[0].index+1;data.push({range:`'Versions'!A${line}:D${line}`,values:[[active[0].row[0],active[0].row[1],'false',JSON.stringify(previous)]]});}
-    const nextLine=rows.length+1;data.push({range:`'Versions'!A${nextLine}:D${nextLine}`,values:[[pub.form_id,pub.version_id,String(pub.active),JSON.stringify(pub)]]});
+    if(active.length){const previous=await this.decodeJsonCell(active[0].row[3]);previous.active=false;const line=active[0].index+1;data.push({range:`'Versions'!A${line}:D${line}`,values:[[active[0].row[0],active[0].row[1],'false',await this.encodeJsonCell(previous)]]});}
+    const nextLine=rows.length+1;data.push({range:`'Versions'!A${nextLine}:D${nextLine}`,values:[[pub.form_id,pub.version_id,String(pub.active),await this.encodeJsonCell(pub)]]});
     await this.call(`https://sheets.googleapis.com/v4/spreadsheets/${this.spreadsheetId}/values:batchUpdate`,{method:'POST',body:JSON.stringify({valueInputOption:'RAW',data})});
     const verify=await this.rows('Versions'),created=verify[nextLine-1],nowActive=verify.slice(1).filter(row=>row[0]===pub.form_id&&row[2]==='true');
     if(!created||created[0]!==pub.form_id||created[1]!==pub.version_id||created[2]!==String(pub.active)||JSON.stringify(nowActive.map(row=>row[1]))!==JSON.stringify(pub.active?[pub.version_id]:[]))throw new HttpError(503,'PUBLICATION_WRITE_UNCONFIRMED');
@@ -138,20 +156,18 @@ export class GoogleWorkspaceStore {
       const candidates = rows.map((row, index) => ({ row, index })).filter(item => item.index > 0 && item.row[0] === formId && item.row[1]);
       const activeRows = candidates.filter(item => item.row[2] === 'true');
       if (activeRows.length > 1) throw new HttpError(503, 'MULTIPLE_ACTIVE_PUBLICATIONS');
-      let selected = active ? candidates.sort((a, b) => {
-        const x = JSON.parse(a.row[3]).published_at ?? '', y = JSON.parse(b.row[3]).published_at ?? '';
-        return String(y).localeCompare(String(x));
-      })[0] : activeRows[0];
+      let selected = active ? (await Promise.all(candidates.map(async item => ({ ...item, publication: await this.decodeJsonCell(item.row[3]) })))).sort((a, b) => String(b.publication.published_at ?? '').localeCompare(String(a.publication.published_at ?? '')))[0] : activeRows[0];
       if (!selected) return null;
       let publication;
-      try { publication = JSON.parse(selected.row[3]); } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); }
+      try { publication = selected.publication ?? await this.decodeJsonCell(selected.row[3]); } catch { throw new HttpError(503, 'PUBLICATION_RECORD_INVALID'); }
       if (publication.form_id !== formId || publication.version_id !== selected.row[1]) throw new HttpError(503, 'PUBLICATION_RECORD_INVALID');
       if (selected.row[2] === String(active)) return publication;
       publication.active = active;
       const rowNumber = selected.index + 1;
-      await this.replace('Versions', rowNumber, [formId, selected.row[1], String(active), JSON.stringify(publication)]);
+      const encoded = await this.encodeJsonCell(publication);
+      await this.replace('Versions', rowNumber, [formId, selected.row[1], String(active), encoded]);
       const verified = await this.rows('Versions'), saved = verified[rowNumber - 1];
-      if (!saved || saved[0] !== formId || saved[1] !== selected.row[1] || saved[2] !== String(active) || saved[3] !== JSON.stringify(publication)) throw new HttpError(503, 'PUBLICATION_STATE_UNCONFIRMED');
+      if (!saved || saved[0] !== formId || saved[1] !== selected.row[1] || saved[2] !== String(active) || await this.decodeJsonCell(saved[3]).then(value => JSON.stringify(value) !== JSON.stringify(publication)).catch(() => true)) throw new HttpError(503, 'PUBLICATION_STATE_UNCONFIRMED');
       const nowActive = verified.slice(1).filter(row => row[0] === formId && row[2] === 'true');
       if (nowActive.length !== (active ? 1 : 0) || (active && nowActive[0][1] !== selected.row[1])) throw new HttpError(503, 'PUBLICATION_STATE_UNCONFIRMED');
       return publication;
@@ -245,9 +261,24 @@ export class GoogleWorkspaceStore {
     if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new HttpError(503, 'FORM_ASSET_SIZE_INVALID');
     return { bytes, mime: metadata.mimeType };
   }
-  async saveSubmission(submission) { const rows = await this.rows('Submissions'), matches = rows.slice(1).filter(r => r[0] === submission.id); if (matches.length > 1) throw new HttpError(503, 'DUPLICATE_SUBMISSION_ROWS'); if (matches.length === 1) { let existing; try { existing = JSON.parse(matches[0][4]); } catch { throw new HttpError(503, 'SUBMISSION_RECORD_INVALID'); } if (JSON.stringify(existing) !== JSON.stringify(submission)) throw new HttpError(503, 'SUBMISSION_REPLAY_MISMATCH'); return; } await this.append('Submissions', [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); const verify = await this.rows('Submissions'), saved = verify.slice(1).filter(r => r[0] === submission.id); if (saved.length !== 1 || saved[0][1] !== submission.reference || saved[0][2] !== submission.form_id || saved[0][3] !== submission.version_id || saved[0][4] !== JSON.stringify(submission)) throw new HttpError(503, 'SUBMISSION_WRITE_UNCONFIRMED'); }
-  async listSubmissions() { const rows = await this.rows('Submissions'), found=new Set(), items=[]; for(const row of rows.slice(1).filter(r=>r[0])) { if(found.has(row[0])) throw new HttpError(503,'DUPLICATE_SUBMISSION_ROWS'); found.add(row[0]); let item; try { item=JSON.parse(row[4]); } catch { throw new HttpError(503,'SUBMISSION_RECORD_INVALID'); } if(item.id!==row[0]||item.reference!==row[1]||item.form_id!==row[2]||item.version_id!==row[3]) throw new HttpError(503,'SUBMISSION_RECORD_MISMATCH'); items.push(item); } return items; }
-  async updateSubmission(submission) { const rows = await this.rows('Submissions'), matches=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===submission.id); if (matches.length!==1) throw new HttpError(503, matches.length?'DUPLICATE_SUBMISSION_ROWS':'SUBMISSION_RECORD_MISSING'); const i=matches[0].i; await this.replace('Submissions', i + 1, [submission.id, submission.reference, submission.form_id, submission.version_id, JSON.stringify(submission)]); const saved=await this.rows('Submissions'); if(JSON.stringify(saved[i])!==JSON.stringify([submission.id,submission.reference,submission.form_id,submission.version_id,JSON.stringify(submission)])) throw new HttpError(503,'SUBMISSION_UPDATE_UNCONFIRMED'); }
+  async saveSubmission(submission) {
+    const json = JSON.stringify(submission), cell = await this.encodeJsonCell(submission);
+    const rows = await this.rows('Submissions'), matches = rows.slice(1).filter(r => r[0] === submission.id);
+    if (matches.length > 1) throw new HttpError(503, 'DUPLICATE_SUBMISSION_ROWS');
+    if (matches.length === 1) {
+      let existing;
+      try { existing = await this.decodeJsonCell(matches[0][4]); } catch { throw new HttpError(503, 'SUBMISSION_RECORD_INVALID'); }
+      if (JSON.stringify(existing) !== json) throw new HttpError(503, 'SUBMISSION_REPLAY_MISMATCH');
+      return;
+    }
+    await this.append('Submissions', [submission.id, submission.reference, submission.form_id, submission.version_id, cell]);
+    const verify = await this.rows('Submissions'), saved = verify.slice(1).filter(r => r[0] === submission.id);
+    let verified;
+    try { verified = saved.length === 1 ? await this.decodeJsonCell(saved[0][4]) : null; } catch { verified = null; }
+    if (saved.length !== 1 || saved[0][1] !== submission.reference || saved[0][2] !== submission.form_id || saved[0][3] !== submission.version_id || JSON.stringify(verified) !== json) throw new HttpError(503, 'SUBMISSION_WRITE_UNCONFIRMED');
+  }
+  async listSubmissions() { const rows = await this.rows('Submissions'), found=new Set(), items=[]; for(const row of rows.slice(1).filter(r=>r[0])) { if(found.has(row[0])) throw new HttpError(503,'DUPLICATE_SUBMISSION_ROWS'); found.add(row[0]); let item; try { item=await this.decodeJsonCell(row[4]); } catch { throw new HttpError(503,'SUBMISSION_RECORD_INVALID'); } if(item.id!==row[0]||item.reference!==row[1]||item.form_id!==row[2]||item.version_id!==row[3]) throw new HttpError(503,'SUBMISSION_RECORD_MISMATCH'); items.push(item); } return items; }
+  async updateSubmission(submission) { const rows = await this.rows('Submissions'), matches=rows.map((r,i)=>({r,i})).filter(x=>x.i>0&&x.r[0]===submission.id); if (matches.length!==1) throw new HttpError(503, matches.length?'DUPLICATE_SUBMISSION_ROWS':'SUBMISSION_RECORD_MISSING'); const i=matches[0].i, json=JSON.stringify(submission), cell=await this.encodeJsonCell(submission); await this.replace('Submissions', i + 1, [submission.id, submission.reference, submission.form_id, submission.version_id, cell]); const saved=await this.rows('Submissions'); let verified; try { verified=await this.decodeJsonCell(saved[i]?.[4]); } catch { verified=null; } if(!saved[i]||saved[i][0]!==submission.id||saved[i][1]!==submission.reference||saved[i][2]!==submission.form_id||saved[i][3]!==submission.version_id||JSON.stringify(verified)!==json) throw new HttpError(503,'SUBMISSION_UPDATE_UNCONFIRMED'); }
   serialise(work) { const result = this.serial.then(work, work); this.serial = result.catch(() => {}); return result; }
 }
 

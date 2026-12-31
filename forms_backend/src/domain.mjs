@@ -15,13 +15,13 @@ export class HttpError extends Error { constructor(status, code) { super(code); 
 
 export function validateQuestion(q, language = 'both', { strict = false } = {}) {
   if (!q || typeof q !== 'object' || !UUID.test(q.id ?? '') || !QUESTION_TYPES.has(q.type) ||
-      !text(q.label_en ?? '', 240) || (strict && language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 240) || (strict && language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
+      !text(q.label_en ?? '', 600) || (strict && language !== 'ar' && (typeof q.label_en !== 'string' || !q.label_en.trim())) || !text(q.label_ar ?? '', 600) || (strict && language !== 'en' && (typeof q.label_ar !== 'string' || !q.label_ar.trim())) || typeof q.required !== 'boolean' || (q.description != null && !text(q.description, 1000)) || !safeImageUrl(q.image_url)) throw new HttpError(400, 'INVALID_QUESTION');
   if (['choice', 'multi_choice', 'select', 'yes_no'].includes(q.type)) {
     if (!Array.isArray(q.options)) {
       if (strict) throw new HttpError(400, 'INVALID_OPTIONS');
       q.options = [];
     }
-    if ((strict && q.options.length < 1) || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 160) || (strict && language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 160) || (strict && language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
+    if ((strict && q.options.length < 1) || q.options.length > 40 || q.options.some(o => !o || !UUID.test(o.id ?? '') || !text(o.en ?? '', 240) || (strict && language !== 'ar' && (typeof o.en !== 'string' || !o.en.trim())) || !text(o.ar ?? '', 240) || (strict && language !== 'en' && (typeof o.ar !== 'string' || !o.ar.trim())))) throw new HttpError(400, 'INVALID_OPTIONS');
   } else if (q.options != null && (!Array.isArray(q.options) || q.options.length)) throw new HttpError(400, 'UNEXPECTED_OPTIONS');
   if (['number', 'rating'].includes(q.type)) {
     const min = q.min ?? (q.type === 'rating' ? 1 : null), max = q.max ?? (q.type === 'rating' ? 5 : null);
@@ -34,10 +34,10 @@ export function validateQuestion(q, language = 'both', { strict = false } = {}) 
   return q;
 }
 export function validateForm(form, { strict = false } = {}) {
-  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (strict && form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (strict && form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || !safeImageUrl(form.image_url) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 100 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
+  if (!form || typeof form !== 'object' || !UUID.test(form.id ?? '') || !['ar', 'en', 'both', undefined].includes(form.language) || !text(form.title_en ?? '', 240) || (strict && form.language !== 'ar' && (typeof form.title_en !== 'string' || !form.title_en.trim())) || !text(form.title_ar ?? '', 240) || (strict && form.language !== 'en' && (typeof form.title_ar !== 'string' || !form.title_ar.trim())) || !text(form.description_en ?? '', 4000) || !text(form.description_ar ?? '', 4000) || !text(form.privacy_en ?? '', 4000) || !text(form.privacy_ar ?? '', 4000) || !safeImageUrl(form.image_url) || (form.expires_at != null && (!text(form.expires_at, 64) || !Number.isFinite(Date.parse(form.expires_at)))) || !Array.isArray(form.questions) || form.questions.length > 150 || (form.sections != null && (!Array.isArray(form.sections) || form.sections.length > 30))) throw new HttpError(400, 'INVALID_FORM');
   const sections = new Set();
   if (form.branding != null && (!form.branding || typeof form.branding !== 'object' || Array.isArray(form.branding) || !safeImageUrl(form.branding.logo_url) || (form.branding.primary_color != null && !/^#[0-9a-f]{6}$/i.test(form.branding.primary_color)) || (form.branding.background_color != null && !/^#[0-9a-f]{6}$/i.test(form.branding.background_color)) || (form.branding.font_family != null && !['default', 'Arial', 'Georgia', 'Segoe UI'].includes(form.branding.font_family)))) throw new HttpError(400, 'INVALID_BRANDING');
-  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240) || (strict && form.language !== 'ar' && !section.title_en?.trim()) || (strict && form.language !== 'en' && !section.title_ar?.trim()) || !text(section.description_en ?? '', 2000) || !text(section.description_ar ?? '', 2000) || !safeImageUrl(section.image_url)) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
+  for (const section of form.sections ?? []) { if (!section || !UUID.test(section.id ?? '') || sections.has(section.id) || !text(section.title_en ?? '', 240) || !text(section.title_ar ?? '', 240) || (strict && form.language !== 'ar' && !section.title_en?.trim()) || (strict && form.language !== 'en' && !section.title_ar?.trim()) || !text(section.description_en ?? '', 2000) || !text(section.description_ar ?? '', 2000) || !safeImageUrl(section.image_url) || (section.terminal != null && typeof section.terminal !== 'boolean')) throw new HttpError(400, 'INVALID_SECTION'); sections.add(section.id); }
   const ids = new Set(), optionIds = new Set(), fieldKeys = new Set();
   for (const q of form.questions) {
     validateQuestion(q, form.language ?? 'both', { strict });
@@ -88,12 +88,17 @@ export function validateAnswers(form, answers) {
     while (index < sections.length) {
       const section = sections[index]; visitedSections.add(section.id);
       const route = (section.transitions ?? []).find(item => { const value = answers[item.question_id]; return Array.isArray(value) ? value.includes(item.equals) : value === item.equals; });
-      index = route ? sectionIndexes.get(route.target_section_id) : index + 1;
+      if (route) index = sectionIndexes.get(route.target_section_id);
+      else if (section.terminal === true) break;
+      else index++;
     }
   }
   const visible = new Set();
   for (const q of form.questions) {
-    if (q.section_id && visitedSections.size && !visitedSections.has(q.section_id)) continue;
+    if (q.section_id && visitedSections.size && !visitedSections.has(q.section_id)) {
+      if (Object.hasOwn(answers, q.id)) throw new HttpError(400, 'HIDDEN_ANSWER');
+      continue;
+    }
     const rules = [...(q.condition ? [q.condition] : []), ...(q.conditions ?? [])];
     const matches = rules.map(rule => { const source = answers[rule.question_id]; return visible.has(rule.question_id) && (Array.isArray(source) ? source.includes(rule.equals) : source === rule.equals); });
     const show = rules.length === 0 || (q.condition_operator === 'any' ? matches.some(Boolean) : matches.every(Boolean));

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:ali_baba_recruitment/main.dart';
+import 'package:ali_baba_recruitment/forms_api.dart';
+import 'package:ali_baba_recruitment/public_form_page.dart';
 import 'package:ali_baba_recruitment/store.dart';
 import 'package:ali_baba_recruitment/google_web.dart' as web_google;
 import 'package:ali_baba_recruitment/workspace_storage_web.dart' as web_storage;
@@ -146,6 +148,200 @@ void main() {
       expect(web_storage.WorkspaceStorage().readState(), isNull);
     },
   );
+  testWidgets('Public form accepts a manually entered Arabic birth date', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final form = <String, dynamic>{
+      'id': 'date-preview',
+      'language': 'both',
+      'title_ar': 'نموذج اختبار التاريخ',
+      'title_en': 'Date test form',
+      'sections': [
+        {'id': 'one', 'title_ar': 'القسم الأول', 'title_en': 'First section'},
+        {'id': 'two', 'title_ar': 'القسم الثاني', 'title_en': 'Second section'},
+      ],
+      'questions': [
+        {
+          'id': 'birth',
+          'field_key': 'birth_date',
+          'section_id': 'one',
+          'type': 'date',
+          'required': true,
+          'label_ar': 'تاريخ الميلاد',
+          'label_en': 'Date of birth',
+        },
+        {
+          'id': 'next',
+          'section_id': 'two',
+          'type': 'text',
+          'required': false,
+          'label_ar': 'اسم إضافي',
+          'label_en': 'Another name',
+        },
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PublicFormPage(
+          formId: 'date-preview',
+          api: FormsApi(enabled: false),
+          previewForm: form,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final dateField = find.byType(TextFormField).first;
+    await tester.enterText(dateField, '24/08/1995');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(dateField).controller!.text,
+      '24/08/1995',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Answers do not leak between form sections', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final form = <String, dynamic>{
+      'id': 'section-isolation-preview',
+      'language': 'both',
+      'title_ar': 'اختبار عزل الصفحات',
+      'title_en': 'Section isolation test',
+      'sections': [
+        {'id': 'first', 'title_ar': 'الأولى', 'title_en': 'First'},
+        {'id': 'second', 'title_ar': 'الثانية', 'title_en': 'Second'},
+      ],
+      'questions': [
+        {
+          'id': 'first-answer',
+          'section_id': 'first',
+          'type': 'text',
+          'required': true,
+          'label_ar': 'إجابة الصفحة الأولى',
+          'label_en': 'First page answer',
+        },
+        {
+          'id': 'second-answer',
+          'section_id': 'second',
+          'type': 'text',
+          'required': false,
+          'label_ar': 'إجابة الصفحة الثانية',
+          'label_en': 'Second page answer',
+        },
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PublicFormPage(
+          formId: 'section-isolation-preview',
+          api: FormsApi(enabled: false),
+          previewForm: form,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'first page value',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('متابعة'));
+    await tester.pumpAndSettle();
+    expect(find.text('الثانية'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      isEmpty,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Long public questions and dropdown answers stay inside fields', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const longLabel =
+        'أرسل المورد إشعار مدين بقيمة 500 دولار كحسم شهري وهو مورد رسمي مسجل في الضريبة على القيمة المضافة';
+    const longOption =
+        'إدخال القيد في التصريح الضريبي الحالي وإبلاغ المدير المالي ومتابعة التسوية قبل إقفال الفترة';
+    final form = <String, dynamic>{
+      'id': 'long-field-preview',
+      'language': 'both',
+      'title_ar': 'اختبار الحقول الطويلة',
+      'title_en': 'Long fields test',
+      'sections': [
+        {'id': 'one', 'title_ar': 'القسم', 'title_en': 'Section'},
+      ],
+      'questions': [
+        {
+          'id': 'long-label',
+          'section_id': 'one',
+          'type': 'text',
+          'required': false,
+          'label_ar': longLabel,
+          'label_en': longLabel,
+        },
+        {
+          'id': 'long-option',
+          'section_id': 'one',
+          'type': 'select',
+          'required': false,
+          'label_ar': 'اختر الإجراء المناسب',
+          'label_en': 'Choose an action',
+          'options': [
+            {'id': 'long', 'ar': longOption, 'en': longOption},
+          ],
+        },
+        {
+          'id': 'short-label',
+          'section_id': 'one',
+          'type': 'text',
+          'required': false,
+          'label_ar': 'الاسم',
+          'label_en': 'Name',
+        },
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PublicFormPage(
+          formId: 'long-field-preview',
+          api: FormsApi(enabled: false),
+          previewForm: form,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final longLabelWidth = tester
+        .getSize(find.byKey(const ValueKey('public-question-long-label')))
+        .width;
+    final longOptionWidth = tester
+        .getSize(find.byKey(const ValueKey('public-question-long-option')))
+        .width;
+    final shortLabelWidth = tester
+        .getSize(find.byKey(const ValueKey('public-question-short-label')))
+        .width;
+    expect(longLabelWidth, greaterThan(shortLabelWidth));
+    expect(longOptionWidth, greaterThan(shortLabelWidth));
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(longOption).last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Actual browser launches a disconnected shared workspace without Desktop OAuth setup',
     (tester) async {
@@ -172,7 +368,6 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
-    skip: !kIsWeb,
   );
   testWidgets(
     'Arabic glyph family remains selected on actual mixed-language buttons',

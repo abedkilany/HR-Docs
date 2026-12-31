@@ -52,6 +52,27 @@ test('publication changes replace the active pointer and append a version in one
   assert.equal(batches,1);assert.equal(rows[1][2],'false');assert.equal(JSON.parse(rows[1][3]).active,false);assert.equal(rows[2][1],'v2');assert.equal(rows.filter(r=>r[2]==='true').length,1);
 });
 
+test('large bilingual draft JSON is compressed below the Sheets cell limit and verified after write', async () => {
+  const rows = [['Form ID','Draft JSON']];
+  const store = new GoogleWorkspaceStore({clientId:'id',clientSecret:'secret',refreshToken:'refresh',rootFolderId:'root',spreadsheetId:'db',fetchImpl:async(input,init={})=>{
+    const url=new URL(input);
+    if(url.hostname==='oauth2.googleapis.com')return Response.json({access_token:'token',expires_in:3600});
+    if(url.pathname.includes(':append')){
+      const value=JSON.parse(init.body).values[0];
+      assert.ok(value[1].length < 50_000);
+      rows.push(value);
+      return Response.json({updates:{updatedRows:1}});
+    }
+    return Response.json({values:rows});
+  }});
+  const form={id:'large-form',title_en:'Ali Baba Job Application',title_ar:'طلب توظيف علي بابا',questions:Array.from({length:114},(_,index)=>({id:`q-${index}`,title_en:`Question ${index} `+'x'.repeat(500),title_ar:`سؤال ${index} `+'ع'.repeat(250),required:true}))};
+  assert.ok(JSON.stringify(form).length > 50_000);
+  await store.saveDraft(form);
+  assert.equal(rows.length,2);
+  assert.ok(String(rows[1][1]).startsWith('gzip:'));
+  assert.deepEqual(await store.getDraft(form.id),form);
+});
+
 test('pausing and resuming a form updates only its existing publication row', async () => {
   const original={form_id:'f',version_id:'v1',active:true,published_at:'2026-01-01T00:00:00.000Z',form:{id:'f',title_en:'Published snapshot',questions:[]}};
   const rows=[['Form ID','Version ID','Active','Publication JSON'],['f','v1','true',JSON.stringify(original)]];
@@ -79,6 +100,19 @@ test('submission success requires a read-back match from the Google Sheet', asyn
   const submission={id:'submission-id',reference:'HR-2026-SYNTH',form_id:'form-id',version_id:'version-id',answers:{}};
   await store.saveSubmission(submission);await store.saveSubmission(submission);
   assert.equal(appends,1);assert.equal(rows.length,2);assert.equal(JSON.parse(rows[1][4]).id,submission.id);
+});
+
+test('large submission JSON is compressed for Google Sheets and remains idempotent', async () => {
+  let rows=[['Submission ID','Reference','Form ID','Version ID','Submission JSON']],appends=0;
+  const store=new GoogleWorkspaceStore({clientId:'id',clientSecret:'secret',refreshToken:'refresh',rootFolderId:'root',spreadsheetId:'db',fetchImpl:async(input,init={})=>{
+    const url=new URL(input);if(url.hostname==='oauth2.googleapis.com')return Response.json({access_token:'token',expires_in:3600});
+    if(url.pathname.includes(':append')){appends++;rows.push(JSON.parse(init.body).values[0]);return Response.json({updates:{updatedRows:1}});}
+    return Response.json({values:rows});
+  }});
+  const submission={id:'submission-large',reference:'HR-2026-LARGE',form_id:'form-id',version_id:'version-id',answers:{long:'x'.repeat(50_100)}};
+  await store.saveSubmission(submission);await store.saveSubmission(submission);
+  assert.equal(appends,1);assert.match(rows[1][4],/^gzip:/);
+  assert.deepEqual(await store.listSubmissions(),[submission]);
 });
 
 test('submission write errors never return success', async () => {

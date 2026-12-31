@@ -52,7 +52,7 @@ try {
     if ($DeferBrowserTests) {
         Write-Warning 'Browser tests DEFERRED (not passed), per owner approval.'
     } else {
-        flutter test --no-pub --platform chrome --timeout 2m test/web_preview_test.dart
+        flutter test --no-pub --platform chrome --timeout 2m test/web_preview_test.dart test/form_file_picker_web_test.dart
         if ($LASTEXITCODE -ne 0) { throw 'Browser tests failed. No Web build produced.' }
     }
     # Deliberately avoid a caching service worker for this private HR application.

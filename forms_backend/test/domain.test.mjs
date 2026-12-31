@@ -23,6 +23,40 @@ class MemoryStore {
   async updateSubmission(value) { const i = this.submissions.findIndex(x => x.id === value.id); if (i < 0) throw new Error('missing'); this.submissions[i] = structuredClone(value); }
 }
 function form(title) { const q1 = id(), q2 = id(), cashier = id(), other = id(); return { id: id(), title_en: title, title_ar: title, questions: [{ id: q1, type: 'choice', label_en: 'Role', label_ar: 'الدور', required: true, options: [{ id: cashier, en: 'Cashier', ar: 'كاشير' }, { id: other, en: 'Other', ar: 'أخرى' }] }, { id: q2, type: 'text', label_en: 'Other role', label_ar: 'دور آخر', required: true, condition: { question_id: q1, equals: other } }] }; }
+test('supports the verified legacy form size and terminal department paths', () => {
+  const oversized = form('Legacy'), questionId = oversized.questions[0].id;
+  oversized.questions = Array.from({ length: 126 }, (_, index) => ({
+    id: index === 0 ? questionId : id(), type: 'text',
+    label_en: `Question ${index + 1}`, label_ar: `سؤال ${index + 1}`, required: false,
+  }));
+  oversized.questions[0] = {
+    id: questionId, type: 'choice', label_en: 'E'.repeat(422), label_ar: 'ا'.repeat(443), required: false,
+    options: [{ id: id(), en: 'E'.repeat(168), ar: 'ا'.repeat(126) }],
+  };
+  assert.doesNotThrow(() => validateForm(oversized));
+
+  const departmentId = id(), accountingId = id(), managerId = id(),
+    accountingChoice = id(), managerChoice = id();
+  const branched = {
+    id: id(), title_en: 'Recruitment', title_ar: 'توظيف', language: 'both',
+    questions: [
+      { id: departmentId, type: 'choice', label_en: 'Department', label_ar: 'القسم', required: true, options: [{ id: accountingChoice, en: 'Accounting', ar: 'المحاسبة' }, { id: managerChoice, en: 'Manager', ar: 'مدير' }] },
+      { id: accountingId, type: 'text', label_en: 'Accounting detail', label_ar: 'تفصيل المحاسبة', required: true, section_id: id() },
+      { id: managerId, type: 'text', label_en: 'Manager detail', label_ar: 'تفصيل الإدارة', required: true, section_id: id() },
+    ],
+  };
+  const commonId = id(), accountingSection = branched.questions[1].section_id,
+    managerSection = branched.questions[2].section_id;
+  branched.questions[0].section_id = commonId;
+  branched.sections = [
+    { id: commonId, title_en: 'Application', title_ar: 'الطلب', transitions: [{ question_id: departmentId, equals: accountingChoice, target_section_id: accountingSection }, { question_id: departmentId, equals: managerChoice, target_section_id: managerSection }] },
+    { id: accountingSection, title_en: 'Accounting', title_ar: 'المحاسبة', terminal: true },
+    { id: managerSection, title_en: 'Management', title_ar: 'الإدارة', terminal: true },
+  ];
+  assert.doesNotThrow(() => validateForm(branched));
+  assert.doesNotThrow(() => validateAnswers(branched, { [departmentId]: accountingChoice, [accountingId]: 'ok' }));
+  assert.throws(() => validateAnswers(branched, { [departmentId]: accountingChoice, [accountingId]: 'ok', [managerId]: 'hidden' }), e => e instanceof HttpError && e.code === 'HIDDEN_ANSWER');
+});
 test('validates condition visibility and keeps hidden answers out', () => { const f = form('A'); assert.doesNotThrow(() => validateForm(f)); assert.throws(() => validateAnswers(f, { [f.questions[0].id]: f.questions[0].options[0].id, [f.questions[1].id]: 'x' }), e => e instanceof HttpError && e.code === 'HIDDEN_ANSWER'); assert.throws(() => validateAnswers(f, {}), /REQUIRED_ANSWER/); });
 test('creates independent forms and preserves immutable published versions', async () => { const store = new MemoryStore(), service = new FormService(store), a = form('A'), b = form('B'); await service.saveDraft(a, 'owner'); await service.saveDraft(b, 'owner'); const pubA = await service.publish(a.id, true, 'owner'), pubB = await service.publish(b.id, true, 'owner'); assert.notEqual(pubA.version_id, pubB.version_id); const edited = structuredClone(a); edited.title_en = 'A changed'; await service.saveDraft(edited, 'owner'); const pubA2 = await service.publish(a.id, true, 'owner'); assert.equal((await store.getVersion(a.id, pubA.version_id)).form.title_en, 'A'); assert.equal((await store.getVersion(a.id, pubA2.version_id)).form.title_en, 'A changed'); assert.equal((await store.getPublication(b.id)).form.title_en, 'B'); });
 test('resubmission returns the same reference and rejects request key reuse', async () => { const store = new MemoryStore(), service = new FormService(store), f = form('A'); f.questions = [f.questions[0]]; await service.saveDraft(f, 'owner'); const pub = await service.publish(f.id, true, 'owner'), payload = { request_key: id(), language: 'en', answers: { [f.questions[0].id]: f.questions[0].options[0].id } }; const first = await service.submit(f.id, pub.version_id, payload), again = await service.submit(f.id, pub.version_id, payload); assert.equal(first.reference, again.reference); assert.equal(store.submissions.length, 1); await assert.rejects(service.submit(f.id, pub.version_id, { ...payload, answers: {} }), e => e.code === 'REQUEST_KEY_CONFLICT'); });

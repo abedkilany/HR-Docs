@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'form_file_picker.dart';
 import 'forms_api.dart';
 import 'model.dart';
 
@@ -23,7 +23,9 @@ class _PublicFormPageState extends State<PublicFormPage> {
   late final api = widget.api ?? FormsApi();
   bool get _ownsApi => widget.api == null;
   Record? publication;
-  final answers = <String, dynamic>{}, uploads = <String, List<XFile>>{};
+  final answers = <String, dynamic>{},
+      uploads = <String, List<FormUploadFile>>{};
+  final dateControllers = <String, TextEditingController>{};
   bool busy = false,
       ar = true,
       done = false,
@@ -67,6 +69,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
         if (target > from) return target;
       }
     }
+    if (sections[from]['terminal'] == true) return null;
     return from + 1 < sections.length ? from + 1 : null;
   }
 
@@ -97,9 +100,33 @@ class _PublicFormPageState extends State<PublicFormPage> {
 
   @override
   void dispose() {
+    for (final controller in dateControllers.values) {
+      controller.dispose();
+    }
     if (_ownsApi) api.close();
     super.dispose();
   }
+
+  DateTime? parseDateInput(String raw) {
+    final value = raw.trim();
+    final iso = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(value);
+    final localized = RegExp(
+      r'^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$',
+    ).firstMatch(value);
+    if (iso == null && localized == null) return null;
+    final year = int.parse((iso ?? localized)!.group(iso != null ? 1 : 3)!);
+    final first = int.parse((iso ?? localized)!.group(iso != null ? 2 : 1)!);
+    final second = int.parse((iso ?? localized)!.group(iso != null ? 3 : 2)!);
+    final month = iso != null ? first : (ar ? second : first);
+    final day = iso != null ? second : (ar ? first : second);
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day)
+      return null;
+    return date;
+  }
+
+  String isoDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   Future<void> load() async {
     if (widget.previewForm != null) {
@@ -171,13 +198,8 @@ class _PublicFormPageState extends State<PublicFormPage> {
   Future<void> chooseFile(Record q) async {
     try {
       setState(() => choosingFile = true);
-      final files = await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'PDF and images',
-            extensions: ['pdf', 'jpg', 'jpeg', 'png'],
-          ),
-        ],
+      final files = await pickFormUploadFiles(
+        multiple: q['type'] == 'attachments',
       );
       if (files.isEmpty) return;
       final selectedFiles = q['type'] == 'attachments'
@@ -193,7 +215,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
       for (final key in existingQuestionFiles) pendingFiles.remove(key);
       final values = <Record>[];
       for (final f in selectedFiles) {
-        final bytes = await f.readAsBytes();
+        final bytes = f.bytes;
         if (bytes.length > 10 * 1024 * 1024)
           throw StateError('Each file must be 10 MiB or smaller.');
         final mime = f.name.toLowerCase().endsWith('.pdf')
@@ -231,7 +253,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
   final pendingFiles = <String, Record>{};
   bool validateRequired(List<Record> candidates) {
     for (final q in candidates) {
-      final value = answers[s(q['id'])];
+      final id = s(q['id']), value = answers[id];
       if (q['required'] == true &&
           (value == null || value == '' || (value is List && value.isEmpty))) {
         setState(
@@ -241,6 +263,23 @@ class _PublicFormPageState extends State<PublicFormPage> {
           ),
         );
         return false;
+      }
+      if (s(q['type']) == 'date' && value != null && s(value).isNotEmpty) {
+        final parsed = parseDateInput(s(value));
+        if (parsed == null) {
+          setState(() {
+            fieldErrors[id] = t(
+              'Enter a valid date, for example 1995-08-24.',
+              'أدخل تاريخاً صحيحاً، مثال: 1995-08-24.',
+            );
+            error = t(
+              'Correct the date field before continuing.',
+              'صحح حقل التاريخ قبل المتابعة.',
+            );
+          });
+          return false;
+        }
+        answers[id] = isoDate(parsed);
       }
     }
     return true;
@@ -444,17 +483,34 @@ class _PublicFormPageState extends State<PublicFormPage> {
     );
     if (['choice', 'select', 'yes_no'].contains(type)) {
       final opts = (q['options'] as List).cast<Record>();
+      String optionLabel(Record option) => s(option[ar ? 'ar' : 'en']);
       return framed(
         DropdownButtonFormField<String>(
           initialValue: answers[id] as String?,
+          isExpanded: true,
           decoration: inputDecoration.copyWith(
             hintText: t('Choose an option', 'اختر إجابة'),
           ),
+          selectedItemBuilder: (context) => [
+            for (final option in opts)
+              Align(
+                alignment: ar ? Alignment.centerRight : Alignment.centerLeft,
+                child: Text(
+                  optionLabel(option),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
           items: [
             for (final o in opts)
               DropdownMenuItem(
                 value: s(o['id']),
-                child: Text(s(o[ar ? 'ar' : 'en'])),
+                child: Text(
+                  optionLabel(o),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
           ],
           onChanged: busy ? null : (v) => changed(id, v),
@@ -523,7 +579,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
       );
     }
     if (type == 'attachment' || type == 'attachments') {
-      final files = uploads[id] ?? const <XFile>[];
+      final files = uploads[id] ?? const <FormUploadFile>[];
       return framed(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -635,29 +691,56 @@ class _PublicFormPageState extends State<PublicFormPage> {
       );
     }
     if (type == 'date') {
+      final controller = dateControllers.putIfAbsent(
+        id,
+        () => TextEditingController(text: s(answers[id])),
+      );
       return framed(
         TextFormField(
-          readOnly: true,
-          initialValue: s(answers[id]),
+          controller: controller,
+          keyboardType: TextInputType.datetime,
           decoration: inputDecoration.copyWith(
-            suffixIcon: const Icon(Icons.calendar_today),
-          ),
-          onTap: busy
-              ? null
-              : () async {
-                  final now = DateTime.now(),
-                      d = await showDatePicker(
+            hintText: t('YYYY-MM-DD or MM/DD/YYYY', 'YYYY-MM-DD أو DD/MM/YYYY'),
+            suffixIcon: IconButton(
+              tooltip: t('Choose date', 'اختر التاريخ'),
+              icon: const Icon(Icons.calendar_today),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final now = DateTime.now();
+                      final entered = parseDateInput(controller.text);
+                      final initial =
+                          entered != null &&
+                              entered.year >= 1900 &&
+                              entered.year <= 2100
+                          ? entered
+                          : (q['field_key'] == 'birth_date'
+                                ? DateTime(2000)
+                                : now);
+                      final selected = await showDatePicker(
                         context: context,
-                        initialDate: now,
-                        firstDate: DateTime(1950),
+                        initialDate: initial,
+                        firstDate: DateTime(1900),
                         lastDate: DateTime(2100),
                       );
-                  if (d != null) {
-                    changed(
-                      id,
-                      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
-                    );
-                  }
+                      if (selected != null) {
+                        final normalized = isoDate(selected);
+                        controller.value = TextEditingValue(
+                          text: normalized,
+                          selection: TextSelection.collapsed(
+                            offset: normalized.length,
+                          ),
+                        );
+                        changed(id, normalized);
+                      }
+                    },
+            ),
+          ),
+          onChanged: busy
+              ? null
+              : (value) {
+                  final parsed = parseDateInput(value);
+                  changed(id, parsed == null ? value : isoDate(parsed));
                 },
         ),
       );
@@ -908,37 +991,66 @@ class _PublicFormPageState extends State<PublicFormPage> {
                           builder: (context, fieldConstraints) {
                             final fieldsWidth = fieldConstraints.maxWidth;
                             final twoColumns = fieldsWidth >= 600;
+                            final fullWidthTypes = {
+                              'choice',
+                              'select',
+                              'yes_no',
+                              'long_text',
+                              'multi_choice',
+                              'attachment',
+                              'attachments',
+                            };
                             return Wrap(
                               spacing: 18,
-                              runSpacing: 19,
+                              runSpacing: 24,
                               children: [
-                                for (final q in activeQuestions)
-                                  SizedBox(
-                                    width:
-                                        twoColumns &&
-                                            !{
-                                              'long_text',
-                                              'multi_choice',
-                                              'attachment',
-                                              'attachments',
-                                            }.contains(s(q['type']))
-                                        ? fieldsWidth / 2 - 14
-                                        : fieldsWidth,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (s(q['image_url']).isNotEmpty) ...[
-                                          formImage(
-                                            s(q['image_url']),
-                                            height: 105,
-                                          ),
-                                          const SizedBox(height: 8),
+                                for (final q in activeQuestions) ...[
+                                  (() {
+                                    final type = s(q['type']);
+                                    final label = s(
+                                      q[ar ? 'label_ar' : 'label_en'],
+                                    );
+                                    final longLabel =
+                                        label.runes.length > 54 ||
+                                        label.contains('\n');
+                                    final options =
+                                        (q['options'] as List?) ?? const [];
+                                    final longOption = options.any((option) {
+                                      final value = s(
+                                        (option as Map)[ar ? 'ar' : 'en'],
+                                      );
+                                      return value.runes.length > 48 ||
+                                          value.contains('\n');
+                                    });
+                                    final fullWidth =
+                                        !twoColumns ||
+                                        fullWidthTypes.contains(type) ||
+                                        longLabel ||
+                                        longOption;
+                                    return SizedBox(
+                                      key: ValueKey<String>(
+                                        'public-question-${s(q['id'])}',
+                                      ),
+                                      width: fullWidth
+                                          ? fieldsWidth
+                                          : fieldsWidth / 2 - 14,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (s(q['image_url']).isNotEmpty) ...[
+                                            formImage(
+                                              s(q['image_url']),
+                                              height: 105,
+                                            ),
+                                            const SizedBox(height: 8),
+                                          ],
+                                          field(q),
                                         ],
-                                        field(q),
-                                      ],
-                                    ),
-                                  ),
+                                      ),
+                                    );
+                                  })(),
+                                ],
                               ],
                             );
                           },
