@@ -199,6 +199,8 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
           active: active,
           hasPublishedVersion: hasPublishedVersion,
           hasUnpublishedChanges: hasUnpublishedChanges,
+          downloadPoster: (form, link) =>
+              _downloadFormPoster({'form': form}, link),
         ),
       ),
     );
@@ -717,7 +719,7 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
       ],
     };
     final questions = definitions[kind] ?? definitions['general']!;
-    template['questions'] = questions
+    template['questions'] = (kind == 'blank' ? <Record>[] : questions)
         .map(
           (q) => <String, dynamic>{
             'id': uuid(),
@@ -847,7 +849,9 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                     if (value == 'new') edit();
                     if (value == 'general' ||
                         value == 'cashier' ||
-                        value == 'warehouse')
+                        value == 'warehouse' ||
+                        value == 'single' ||
+                        value == 'blank')
                       createTemplate(value);
                   },
                   itemBuilder: (_) => [
@@ -864,6 +868,14 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                       child: Text(
                         t('General application template', 'قالب طلب توظيف عام'),
                       ),
+                    ),
+                    PopupMenuItem(
+                      value: 'single',
+                      child: Text(t('Single job template', 'قالب وظيفة واحدة')),
+                    ),
+                    PopupMenuItem(
+                      value: 'blank',
+                      child: Text(t('Blank form', 'نموذج فارغ')),
                     ),
                     PopupMenuItem(
                       value: 'cashier',
@@ -920,6 +932,14 @@ class _FormsAdminPageState extends State<FormsAdminPage> {
                     PopupMenuItem(
                       value: 'general',
                       child: Text(t('General application', 'طلب توظيف عام')),
+                    ),
+                    PopupMenuItem(
+                      value: 'single',
+                      child: Text(t('Single job', 'وظيفة واحدة')),
+                    ),
+                    PopupMenuItem(
+                      value: 'blank',
+                      child: Text(t('Blank form', 'نموذج فارغ')),
                     ),
                     PopupMenuItem(
                       value: 'cashier',

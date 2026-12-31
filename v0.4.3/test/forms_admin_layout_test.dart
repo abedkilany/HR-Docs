@@ -192,6 +192,11 @@ void main() {
           );
           await tester.pump(const Duration(seconds: 1));
           await tester.pumpAndSettle();
+          expect(savedForms, isEmpty);
+          await tester.tap(find.byTooltip('Save and publish actions'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Save draft'));
+          await tester.pumpAndSettle();
           expect(savedForms, isNotEmpty);
           final savedForm = savedForms.last['form'] as Map;
           expect(savedForm.containsKey('image_url'), isFalse);
@@ -214,6 +219,11 @@ void main() {
             'https://images.example.test/logo.png',
           );
           await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(savedForms.length, 1);
+          await tester.tap(find.byTooltip('Save and publish actions'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Save draft'));
           await tester.pumpAndSettle();
           expect(
             (savedForms.last['form'] as Map)['image_url'],
