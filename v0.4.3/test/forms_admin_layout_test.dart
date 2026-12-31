@@ -190,9 +190,7 @@ void main() {
           await tester.pump(const Duration(seconds: 1));
           await tester.pumpAndSettle();
           expect(savedForms, isEmpty);
-          await tester.tap(find.byTooltip('Save and publish actions'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Save draft'));
+          await tester.tap(find.byTooltip('Save draft'));
           await tester.pumpAndSettle();
           expect(savedForms, isNotEmpty);
           final savedForm = savedForms.last['form'] as Map;
@@ -218,9 +216,7 @@ void main() {
           await tester.pump(const Duration(seconds: 1));
           await tester.pumpAndSettle();
           expect(savedForms.length, 1);
-          await tester.tap(find.byTooltip('Save and publish actions'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Save draft'));
+          await tester.tap(find.byTooltip('Save draft'));
           await tester.pumpAndSettle();
           expect(
             (savedForms.last['form'] as Map)['image_url'],
@@ -264,7 +260,7 @@ void main() {
     },
   );
 
-  testWidgets('adding a job stays in the draft until manual save', (
+  testWidgets('job routes validate and shared role questions save manually', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1100, 760);
@@ -331,7 +327,110 @@ void main() {
     await tester.tap(find.text('Add job').last);
     await tester.pumpAndSettle();
     expect(find.text('Cashier'), findsWidgets);
+    await tester.tap(find.text('Add job').first);
+    await tester.pumpAndSettle();
+    final secondFields = find.byType(TextField);
+    await tester.enterText(
+      secondFields.at(secondFields.evaluate().length - 2),
+      'Data Entry',
+    );
+    await tester.enterText(secondFields.last, 'إدخال البيانات');
+    await tester.tap(find.text('Add job').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add question').first);
+    await tester.pumpAndSettle();
     expect(savedForms, isEmpty);
+    await tester.tap(find.byTooltip('Save draft'));
+    await tester.pumpAndSettle();
+    expect(savedForms, hasLength(1));
+    final form = savedForms.single['form'] as Map<String, dynamic>;
+    final sections = (form['sections'] as List).cast<Map>();
+    final questions = (form['questions'] as List).cast<Map>();
+    final selector = questions.singleWhere(
+      (q) => q['field_key'] == 'department',
+    );
+    final routes =
+        (sections.firstWhere(
+                  (section) => section['kind'] == 'shared',
+                )['transitions']
+                as List)
+            .cast<Map>();
+    final roleRoutes = routes
+        .where((route) => route['question_id'] == selector['id'])
+        .toList();
+    expect(roleRoutes, hasLength(2));
+    expect(
+      roleRoutes.map((route) => route['target_section_id']).toSet(),
+      hasLength(1),
+    );
+    final jobGroup = sections.singleWhere(
+      (section) => section['kind'] == 'job_group',
+    );
+    expect(roleRoutes.first['target_section_id'], jobGroup['id']);
+    expect(jobGroup['transitions'], isEmpty);
+    final roleQuestion = questions.last;
+    expect(roleQuestion['section_id'], jobGroup['id']);
+    expect(
+      (roleQuestion['conditions'] as List).single,
+      containsPair('question_id', selector['id']),
+    );
+    expect(
+      roleRoutes.map((route) => route['equals']).toSet(),
+      (selector['options'] as List).map((option) => option['id']).toSet(),
+    );
+
+    Future<void> chooseJobAction(int index, String action) async {
+      final menu = find.byTooltip('Job actions').at(index);
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action).last);
+      await tester.pumpAndSettle();
+    }
+
+    await chooseJobAction(1, 'Duplicate');
+    expect(find.byTooltip('Job actions'), findsNWidgets(3));
+    await chooseJobAction(2, 'Rename');
+    final renameFields = find.byType(TextField);
+    await tester.enterText(
+      renameFields.at(renameFields.evaluate().length - 2),
+      'Data Entry Plus',
+    );
+    await tester.enterText(renameFields.last, 'إدخال البيانات الممتدة');
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    await chooseJobAction(1, 'Remove');
+    await tester.tap(find.text('Remove job').last);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Job actions'), findsNWidgets(2));
+    expect(savedForms, hasLength(1));
+    await tester.tap(find.byTooltip('Save draft'));
+    await tester.pumpAndSettle();
+    expect(savedForms, hasLength(2));
+    final edited = savedForms.last['form'] as Map<String, dynamic>;
+    final editedQuestions = (edited['questions'] as List).cast<Map>();
+    final editedSections = (edited['sections'] as List).cast<Map>();
+    final editedSelector = editedQuestions.singleWhere(
+      (q) => q['field_key'] == 'department',
+    );
+    final editedOptions = (editedSelector['options'] as List).cast<Map>();
+    expect(editedOptions.map((option) => option['en']).toSet(), {
+      'Cashier',
+      'Data Entry Plus',
+    });
+    final editedGroup = editedSections.singleWhere(
+      (section) => section['kind'] == 'job_group',
+    );
+    final editedRoleQuestions = editedQuestions
+        .where((question) => question['section_id'] == editedGroup['id'])
+        .toList();
+    expect(editedRoleQuestions, hasLength(1));
+    expect(
+      (editedRoleQuestions.single['conditions'] as List).single['equals'],
+      editedOptions.singleWhere(
+        (option) => option['en'] == 'Data Entry Plus',
+      )['id'],
+    );
     expect(tester.takeException(), isNull);
   });
 }

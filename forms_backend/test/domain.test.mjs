@@ -171,6 +171,32 @@ test('section routes skip unanswered required pages and only route forward', () 
   f.sections[0].transitions[0].target_section_id = first;
   assert.throws(() => validateForm(f), e => e.code === 'INVALID_SECTION_TRANSITION');
 });
+test('accepts multiple jobs sharing one section with isolated conditional questions', () => {
+  const f = form('Shared role group'), selector = f.questions[0];
+  const [cashier, other] = selector.options;
+  const start = id(), jobs = id(), common = id();
+  selector.section_id = start;
+  f.questions = [
+    selector,
+    { id: id(), type: 'text', label_en: 'Cashier experience', label_ar: 'خبرة أمين الصندوق', required: false, section_id: jobs, conditions: [{ question_id: selector.id, equals: cashier.id }] },
+    { id: id(), type: 'text', label_en: 'Other experience', label_ar: 'خبرة أخرى', required: false, section_id: jobs, conditions: [{ question_id: selector.id, equals: other.id }] },
+  ];
+  f.sections = [
+    { id: start, kind: 'shared', title_en: 'Application', title_ar: 'الطلب', transitions: [
+      { question_id: selector.id, equals: cashier.id, target_section_id: jobs },
+      { question_id: selector.id, equals: other.id, target_section_id: jobs },
+    ] },
+    { id: jobs, kind: 'job_group', title_en: 'Job-specific questions', title_ar: 'أسئلة الوظائف', transitions: [] },
+    { id: common, kind: 'shared', title_en: 'Common details', title_ar: 'بيانات مشتركة', terminal: true, transitions: [] },
+  ];
+  assert.doesNotThrow(() => validateForm(f));
+  const [cashierQuestion, otherQuestion] = f.questions.slice(1);
+  assert.doesNotThrow(() => validateAnswers(f, { [selector.id]: cashier.id, [cashierQuestion.id]: 'ok' }));
+  assert.throws(
+    () => validateAnswers(f, { [selector.id]: cashier.id, [cashierQuestion.id]: 'ok', [otherQuestion.id]: 'hidden' }),
+    error => error instanceof HttpError && error.code === 'HIDDEN_ANSWER',
+  );
+});
 test('copying a routed form remaps route question, option, and section IDs', async () => {
   const store = new MemoryStore(), service = new FormService(store), f = form('Routed copy'), first = id(), next = id();
   f.sections = [

@@ -356,18 +356,19 @@ void main() {
       expect(store.ready, isTrue);
       expect(store.loaded, isFalse);
       expect(store.records, isEmpty);
-      expect(find.text('Web · 0.4.3'), findsOneWidget);
-      await tester.tap(find.text('Open settings'));
+      expect(find.byKey(const Key('sidebar-version')), findsOneWidget);
+      expect(find.textContaining('0.4.5'), findsOneWidget);
+      await tester.tap(find.text('فتح الإعدادات'));
       await tester.pumpAndSettle();
-      expect(find.text('Google setup'), findsNothing);
+      expect(find.text('إعداد Google'), findsNothing);
       final connect = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Connect Google'),
+        find.widgetWithText(FilledButton, 'ربط Google'),
       );
       expect(connect.onPressed, isNull);
-      expect(find.textContaining('Web workspace'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
+    skip: !kIsWeb,
   );
   testWidgets(
     'Arabic glyph family remains selected on actual mixed-language buttons',

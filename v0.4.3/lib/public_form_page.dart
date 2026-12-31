@@ -11,10 +11,12 @@ class PublicFormPage extends StatefulWidget {
     required this.formId,
     this.api,
     this.previewForm,
+    this.initialPreviewAnswers = const {},
   });
   final String formId;
   final FormsApi? api;
   final Record? previewForm;
+  final Map<String, dynamic> initialPreviewAnswers;
   @override
   State<PublicFormPage> createState() => _PublicFormPageState();
 }
@@ -84,9 +86,13 @@ class _PublicFormPageState extends State<PublicFormPage> {
   @override
   void didUpdateWidget(covariant PublicFormPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.previewForm != null) {
+    if (widget.previewForm != null &&
+        !identical(oldWidget.previewForm, widget.previewForm)) {
       setState(() {
         publication = {'version_id': 'preview', 'form': widget.previewForm};
+        answers
+          ..clear()
+          ..addAll(widget.initialPreviewAnswers);
         ar = s(widget.previewForm?['language']) != 'en' && ar;
         if (sections.isEmpty) {
           currentSection = 0;
@@ -133,6 +139,9 @@ class _PublicFormPageState extends State<PublicFormPage> {
       if (mounted)
         setState(() {
           publication = {'version_id': 'preview', 'form': widget.previewForm};
+          answers
+            ..clear()
+            ..addAll(widget.initialPreviewAnswers);
           ar = s(widget.previewForm?['language']) != 'en';
         });
       return;
@@ -306,13 +315,7 @@ class _PublicFormPageState extends State<PublicFormPage> {
 
   Future<void> submit() async {
     if (widget.previewForm != null) {
-      if (mounted)
-        setState(
-          () => error = t(
-            'Preview only. Save and publish to accept applications.',
-            'هذه معاينة فقط. احفظ النموذج وانشره لاستقبال الطلبات.',
-          ),
-        );
+      if (mounted) setState(() => done = true);
       return;
     }
     final invalid = <String, String>{};
@@ -1205,38 +1208,62 @@ class _PublicFormPageState extends State<PublicFormPage> {
         ),
         const SizedBox(height: 18),
         Text(
-          t('Application received', 'تم استلام الطلب'),
+          widget.previewForm == null
+              ? t('Application received', 'تم استلام الطلب')
+              : t('Preview complete', 'اكتملت المعاينة'),
           style: Theme.of(
             context,
           ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
         Text(
-          t(
-            'Thank you. Your application has been submitted.',
-            'شكراً لك، تم إرسال طلبك بنجاح.',
-          ),
+          widget.previewForm == null
+              ? t(
+                  'Thank you. Your application has been submitted.',
+                  'شكراً لك، تم إرسال طلبك بنجاح.',
+                )
+              : t(
+                  'No real application was sent.',
+                  'لم يتم إرسال أي طلب حقيقي.',
+                ),
           textAlign: TextAlign.center,
           style: const TextStyle(color: Color(0xff626974)),
         ),
-        const SizedBox(height: 22),
-        Text(
-          t('REFERENCE NUMBER', 'الرقم المرجعي'),
-          style: const TextStyle(
-            color: Color(0xff626974),
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1,
+        if (widget.previewForm == null) ...[
+          const SizedBox(height: 22),
+          Text(
+            t('REFERENCE NUMBER', 'الرقم المرجعي'),
+            style: const TextStyle(
+              color: Color(0xff626974),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+            ),
           ),
-        ),
-        const SizedBox(height: 7),
-        SelectableText(
-          reference,
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-            color: const Color(0xffe31b23),
+          const SizedBox(height: 7),
+          SelectableText(
+            reference,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: const Color(0xffe31b23),
+            ),
           ),
-        ),
+        ] else ...[
+          const SizedBox(height: 20),
+          OutlinedButton.icon(
+            onPressed: () => setState(() {
+              done = false;
+              currentSection = 0;
+              sectionHistory.clear();
+              answers
+                ..clear()
+                ..addAll(widget.initialPreviewAnswers);
+              requestKey = uuid();
+            }),
+            icon: const Icon(Icons.restart_alt),
+            label: Text(t('Start over', 'ابدأ من جديد')),
+          ),
+        ],
       ],
     ),
   );
